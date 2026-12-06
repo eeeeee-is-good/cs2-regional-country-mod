@@ -5,6 +5,9 @@ obj/
 .vs/
 .idea/
 TestResults/
+# CS2 modding toolchain post-processor output
+CS2Integration/Library/
+CS2Integration/Logs/
 
 # Never commit saves or region runtime data (CLAUDE.md "Safety")
 *.cok
