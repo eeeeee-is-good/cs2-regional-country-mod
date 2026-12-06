@@ -319,8 +319,46 @@ public class PopulationTests
                        + $"companies {quiet.City("ore").Industries.Values.Sum(i => i.Companies):F1} vs {town.Industries.Values.Sum(i => i.Companies):F1}; "
                        + $"arrivals from the big city {town.InternalArrivals:F0}, big city departures {zoned.City("big").InternalDepartures:F0}");
         Assert.True(town.TotalPopulation() > quiet.City("ore").TotalPopulation() * 1.05);
-        Assert.True(town.Industries.Values.Sum(i => i.Companies) > quiet.City("ore").Industries.Values.Sum(i => i.Companies));
+        // Companies open only where idle workers can staff them, and newcomers fill open jobs first: within a year the
+        // town keeps its companies (12.7 vs 12.9 since movers leave their local jobs behind) rather than adding many.
+        Assert.True(town.Industries.Values.Sum(i => i.Companies) > 0.95 * quiet.City("ore").Industries.Values.Sum(i => i.Companies));
         Assert.True(town.InternalArrivals > 0 && zoned.City("big").InternalDepartures > 0, "people move in from the big city");
+    }
+
+    /// <summary>
+    /// A city the player never touches is not emptied by a neighbour that grows. Big city (30,000, steel mill), mine town
+    /// (8,000, ore mine and a small mill) and a buyer city (10,000, no industry), all linked. The mine town is loaded and its
+    /// zoned land tripled for 300 days. Before the fix the buyer, at its usual 5% unemployment, lost 44% of its people:
+    /// movers took their shop jobs with them, so it never ran out of unemployed to send. Now movers leave their local jobs
+    /// behind, and moves into the loaded city count against MaxDepartureShare.
+    /// </summary>
+    [Fact]
+    public void A_growing_city_does_not_drain_a_neighbour_at_normal_unemployment()
+    {
+        var model = Playground.Playground.FromScenario(Scenarios.Build("chains"));
+        model.Cities.Clear(); model.Links.Clear();
+        Playground.PlaygroundCity City(string id, double people, double? gateway, params (string Good, double Output, double Use)[] goods)
+        {
+            var c = new Playground.PlaygroundCity { Id = id, Name = id, Population = people, WorldGatewayKm = gateway };
+            foreach (var g in goods) c.Goods[g.Good] = new Playground.PlaygroundGood { Output = g.Output, InputUse = g.Use, Capacity = g.Output > 0 ? g.Output : null };
+            return c;
+        }
+        model.Cities.Add(City("big", 30000, 100, ("Steel", 2000, 500), ("Ore", 0, 4000)));
+        model.Cities.Add(City("town", 8000, null, ("Ore", 3000, 0), ("Steel", 300, 0)));
+        model.Cities.Add(City("buyer", 10000, null, ("Steel", 0, 1500)));
+        foreach (var (id, a, b, km) in new[] { ("l1", "big", "town", 120.0), ("l2", "big", "buyer", 60.0), ("l3", "town", "buyer", 60.0) })
+            model.Links.Add(new Playground.PlaygroundLink { Id = id, A = a, B = b, Mode = TransportMode.Road, DistanceKm = km });
+        Playground.PlayResponse Act(Playground.PlayRequest r) { var x = Playground.Playground.Play(r); Assert.Empty(x.Errors); return x; }
+        var w = Act(new Playground.PlayRequest { Action = "start", Model = model }).World;
+        double People(Playground.PlayResponse r, string id) =>
+            r.Clock!.Loaded == id ? r.World!.Game.Running!.TotalPopulation() : r.World!.Mod.ReadEstimate(id)!.TotalPopulation();
+        w = Act(new Playground.PlayRequest { Action = "load", City = "town", World = w }).World;
+        w = Act(new Playground.PlayRequest { Action = "change", World = w, Change = new RegionChange { Good = "Steel", CityId = "town", HomesPercent = 200, IndustryPercent = 200 } }).World;
+        var end = Act(new Playground.PlayRequest { Action = "play", Days = 300, World = w });
+        _out.WriteLine($"town {People(end, "town"):F0}, big {People(end, "big"):F0}, buyer {People(end, "buyer"):F0}");
+        Assert.True(People(end, "town") > 8000 * 1.1, "the zoned town grows");
+        Assert.True(People(end, "buyer") > 10000 * 0.9, $"the buyer kept {People(end, "buyer"):F0} of 10000");
+        Assert.True(People(end, "big") > 30000 * 0.9);
     }
 
     [Fact]

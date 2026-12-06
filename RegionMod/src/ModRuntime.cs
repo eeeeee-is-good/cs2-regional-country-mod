@@ -326,9 +326,12 @@ namespace Regions.Mod
                     {
                         if (!closed[city].People.TryGetValue(g.GroupId, out var group)) continue;
                         var n = Math.Min(group.Population, taken * offer / offered);
+                        var before = group.Population;
                         group.Population -= n;
                         group.Unemployed = Math.Max(0, group.Unemployed - n);
                         closed[city].InternalDepartures += n;
+                        // As between closed cities: the movers were unemployed and leave their local jobs behind.
+                        PeopleDynamics.KeepLocalJobs(group, before, region.Parameters.People);
                     }
                     clock.PeopleFromAbroad += change - taken;
                 }
@@ -399,7 +402,9 @@ namespace Regions.Mod
                     if (gap <= 0) continue;
                     var key = other.CityId + "/" + g.GroupId;
                     var already = clock.MigrantOffers.TryGetValue(key, out var a) ? a : 0;
-                    var n = Math.Min(Math.Min(r.MigrationRate * gap * og.Population, r.MaxMigrationShare * og.Population), og.Unemployed) - already;
+                    // At most MaxDepartureShare of the group a day, as for moves between closed cities.
+                    var n = Math.Min(Math.Min(r.MigrationRate * gap * og.Population, Math.Min(r.MaxMigrationShare, r.MaxDepartureShare) * og.Population),
+                                     og.Unemployed) - already;
                     if (n <= 0) continue;
                     clock.MigrantOffers[key] = already + n;
                     offered += n;

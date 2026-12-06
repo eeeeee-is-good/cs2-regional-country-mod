@@ -78,7 +78,7 @@ namespace Regions.Mod
         /// People arriving from and leaving for outside the city: arrivals fill open jobs where homes are free (at most
         /// <paramref name="limit"/> of a group, when given); high unemployment sends people away (at most
         /// <paramref name="leaveLimit"/> of a group, when given). People who leave for lack of work leave their local jobs
-        /// behind (the shops and services stay, up to InitialEmploymentRate per person), so unemployment falls as they
+        /// behind (the shops and services stay, up to one job per person), so unemployment falls as they
         /// go and the outflow stops. Otherwise local jobs would shrink with the people, unemployment would never fall,
         /// and a city whose industry died would empty out.
         /// </summary>
@@ -105,13 +105,14 @@ namespace Regions.Mod
             }
         }
 
-        /// <summary>A group's population fell from <paramref name="before"/> but its local jobs stay: more per person, up to
-        /// InitialEmploymentRate (never lowered).</summary>
+        /// <summary>A group's population fell from <paramref name="before"/> but its local jobs stay (the shops and services
+        /// do not leave with the unemployed): more per person, up to one job each (never lowered). So a city that loses its
+        /// unemployed, abroad or to a neighbour, runs out of people to send and the outflow stops.</summary>
         public static void KeepLocalJobs(GroupState g, double before, PeopleRule rule)
         {
             if (g.Population <= 0 || before <= g.Population) return;
             var kept = g.LocalJobsPerPerson * before / g.Population;
-            g.LocalJobsPerPerson = Math.Max(g.LocalJobsPerPerson, Math.Min(kept, rule.InitialEmploymentRate));
+            g.LocalJobsPerPerson = Math.Max(g.LocalJobsPerPerson, Math.Min(kept, 1.0));
         }
 
         /// <summary>
@@ -219,7 +220,7 @@ namespace Regions.Mod
                     }
 
             // 3. Migration toward lower unemployment along any link (for a gap above MigrationMinGap), capped by free homes
-            //    at the destination and by what may leave.
+            //    at the destination and by what may leave. Movers leave their local jobs behind.
             foreach (var l in links)
                 foreach (var (from, to) in new[] { (l.A.CityId, l.B.CityId), (l.B.CityId, l.A.CityId) })
                     foreach (var g in groups)
@@ -234,7 +235,12 @@ namespace Regions.Mod
                                          Math.Min(Math.Min(ga.Unemployed, b.FreeHousing()), mayLeave[(from, g)]));
                         if (n <= 0) continue;
                         mayLeave[(from, g)] -= n;
+                        var before = ga.Population;
                         ga.Population -= n; ga.Unemployed -= n; a.InternalDepartures += n;
+                        // The movers were unemployed: the shops and services they leave stay, so the city they leave
+                        // stops losing people once its spare unemployed are gone (otherwise it would keep its usual
+                        // unemployment and drain into a growing neighbour for as long as that has open jobs).
+                        KeepLocalJobs(ga, before, r);
                         gb.Population += n; b.InternalArrivals += n;
                         // A newcomer takes a vacancy if there is one, otherwise is unemployed there.
                         var hired = Math.Min(n, gb.Vacancies);
