@@ -17,7 +17,9 @@ namespace Regions.Simulator
     ///   - understaffed industries make less, as in the mod's own city model (GoodsDynamics.StaffedShare);
     ///   - companies open into free land of their own zone where that zone's demand is positive, as in CS2: industry for
     ///     local demand only, shops for residents' spending, offices for demand where graduates are free, extractors
-    ///     whenever a lot is free (PeopleDynamics.BusinessesAndSpending); it reports its demand per zone (V-38).
+    ///     whenever a lot is free (PeopleDynamics.BusinessesAndSpending); it reports its demand per zone (V-38);
+    ///   - tourists come from abroad and residents go out on Travel trips, taking their spending with them, as the game's
+    ///     own (PeopleDynamics.GameVisits, step 9e); it reports them (V-42, read only). The mod has no way to add visitors.
     /// The mod changes it only through <see cref="IGameCity"/>. Grouped numbers stand in for the real game's buildings
     /// and citizens; the point is that, with an effect off, the city behaves as if the mod were not there.
     /// </summary>
@@ -136,6 +138,8 @@ namespace Regions.Simulator
                                   g => ImmigrationLimits.TryGetValue(g, out var most) ? most : (double?)null);
             // Where jobs are open and homes are short, homes are built on zoned land.
             PeopleDynamics.BuildHomes(State, settings.People);
+            // The game's own tourists come, and its residents go out on Travel trips (V-42); the mod adds no visitors here.
+            PeopleDynamics.GameVisits(State, settings);
             // The game knows only its own city: its demand is local (no region's purchases).
             PeopleDynamics.BusinessesAndSpending(State, settings);
             GrowWithRaisedDemand(settings);

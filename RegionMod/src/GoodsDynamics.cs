@@ -45,8 +45,16 @@ namespace Regions.Mod
         public double RetailUse { get; set; }
         /// <summary>The price households faced at the start: their use is measured against it.</summary>
         public double? ReferencePrice { get; set; }
+        /// <summary>Step 9e, the visit good only (VisitRule.Good): what visitors from the region's other cities and tourists
+        /// from abroad buy here this period (PeopleDynamics.Visits).</summary>
+        public double VisitorSpending { get; set; }
+        /// <summary>Step 9e, the visit good only: what the city's residents spend in other cities this period instead of
+        /// here. Never more than its households' use (Visits scales the trips down to it).</summary>
+        public double SpendingAway { get; set; }
 
-        public double Total => BusinessUse + ChainUse + HouseholdUse + RetailUse;
+        /// <summary>All use: businesses, the city's own industries, households (less what residents spend away, never below
+        /// 0) and visitors.</summary>
+        public double Total => BusinessUse + ChainUse + Math.Max(0, HouseholdUse + RetailUse - SpendingAway) + VisitorSpending;
     }
 
     /// <summary>One input of an industry: how much of it goes into one unit made, at what price.</summary>

@@ -97,6 +97,21 @@ namespace Regions.Mod
             Share("people.emigrationThreshold", r.EmigrationThreshold);
             Share("people.emigrationRate", r.EmigrationRate);
             NonNegative("people.unemployedSpending", r.UnemployedSpending);
+            if (s.Visits is VisitRule v)
+            {
+                if (!string.IsNullOrEmpty(v.Good) && !goods.Contains(v.Good))
+                    p.Add($"visits.good: '{v.Good}' is not in the goods list (leave it empty for no visiting)");
+                Share("visits.dayTripShare", v.DayTripShare);
+                Share("visits.overnightShare", v.OvernightShare);
+                if (v.DayTripShare + v.OvernightShare > 1) p.Add($"visits: dayTripShare + overnightShare must be at most 1, got {v.DayTripShare + v.OvernightShare}");
+                NonNegative("visits.tripMaxKm", v.TripMaxKm);
+                if (!(v.DistanceDecayKm > 0) || double.IsInfinity(v.DistanceDecayKm)) p.Add($"visits.distanceDecayKm must be a number > 0, got {v.DistanceDecayKm}");
+                NonNegative("visits.dayTripSpending", v.DayTripSpending);
+                NonNegative("visits.overnightSpending", v.OvernightSpending);
+                NonNegative("visits.touristRate", v.TouristRate);
+                NonNegative("visits.touristSpending", v.TouristSpending);
+                NonNegative("visits.tripLoad", v.TripLoad);
+            }
             if (s.Game != null && !(s.Game.ImportVolumeThreshold > 0 && !double.IsInfinity(s.Game.ImportVolumeThreshold)))
                 p.Add($"game.importVolumeThreshold must be a number > 0, got {s.Game.ImportVolumeThreshold}");
             return p;

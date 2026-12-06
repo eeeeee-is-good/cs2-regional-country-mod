@@ -24,6 +24,9 @@ namespace Regions.Mod
         public SortedDictionary<string, double> MigrantOffers { get; set; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
         /// <summary>Commuter traffic yesterday, in goods-per-day equivalents by link id.</summary>
         public SortedDictionary<string, double> CommuterLoads { get; set; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        /// <summary>Visitors yesterday (step 9e: day trips and overnight stays, the loaded city's credited ones included), by
+        /// link id. Each takes VisitRule.TripLoad of the link's room. ESTIMATES; nobody moves.</summary>
+        public SortedDictionary<string, double> VisitorTrips { get; set; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
         /// <summary>People who came into the region from abroad, and who left it, since day 0.</summary>
         public double PeopleFromAbroad { get; set; }
         public double PeopleToAbroad { get; set; }
@@ -41,6 +44,7 @@ namespace Regions.Mod
             LoadedPopulation = new SortedDictionary<string, double>(LoadedPopulation, StringComparer.Ordinal),
             MigrantOffers = new SortedDictionary<string, double>(MigrantOffers, StringComparer.Ordinal),
             CommuterLoads = new SortedDictionary<string, double>(CommuterLoads, StringComparer.Ordinal),
+            VisitorTrips = new SortedDictionary<string, double>(VisitorTrips, StringComparer.Ordinal),
             Outstanding = new SortedDictionary<string, CatchUpGap>(Outstanding.ToDictionary(kv => kv.Key, kv => new CatchUpGap
             {
                 Companies = new SortedDictionary<string, double>(kv.Value.Companies, StringComparer.Ordinal),

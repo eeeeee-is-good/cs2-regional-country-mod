@@ -368,15 +368,17 @@ public class ZonesAndDemandTests
             _out.WriteLine($"commercial land {commercialPercent:+0;-0;0}%: {g.TotalPopulation():F0} people, shops {g.Industries["shops"].Companies:F1} on {g.ZonedLand(ZoneType.Commercial, model.Settings):F1} lots, demand C {end.Days[^1].Of("greenfield", "Grain").DemandCommercial:F0}");
             return (g.TotalPopulation(), g.Industries["shops"].Companies, g.ZonedLand(ZoneType.Commercial, model.Settings), end.Days[^1].Of("greenfield", "Grain").DemandCommercial!.Value);
         }
+        // Step 9e: visitors from Millbrook and tourists add to Greenfield's shops (before: 10,240 people, 58 shops, demand C
+        // 90 without free lots).
         var zoned = Run(0);
-        Assert.InRange(zoned.People, 10100, 10400);            // "from 8,000 to about 10,240 people"
-        Assert.InRange(zoned.Shops, 57.5, 59);                 // "its shops from 48 to about 58 companies"
+        Assert.InRange(zoned.People, 10200, 10500);            // "from 8,000 to about 10,360 people"
+        Assert.InRange(zoned.Shops, 58.8, 60);                 // "its shops from 48 to about 59 companies"
         Assert.Equal(72, zoned.Land, 6);                       // "of its 72 commercial lots"
         Assert.InRange(zoned.Commercial, 0, 10);               // "commercial demand stays near 0"
         var cut = Run(-34);
-        Assert.InRange(cut.People, 10100, 10400);
+        Assert.InRange(cut.People, 10200, 10500);
         Assert.Equal(48, cut.Shops, 6);                        // "no shop opens"
-        Assert.InRange(cut.Commercial, 80, 95);                // "commercial demand climbs to about 90"
+        Assert.InRange(cut.Commercial, 90, 100);               // "commercial demand climbs to about 95"
     }
 
     [Fact]

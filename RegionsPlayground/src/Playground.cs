@@ -74,6 +74,14 @@ public sealed class CityEstimate
     public double ShopJobs { get; set; }
     public double ServiceJobs { get; set; }
     public double Unemployment { get; set; }
+    /// <summary>Visiting per day (step 9e), ESTIMATES: residents of the other cities visiting, tourists from abroad,
+    /// residents away visiting other cities, and what visitors spend here and residents spend away (units of the visit
+    /// good). Nobody moves.</summary>
+    public double VisitorsIn { get; set; }
+    public double TouristsIn { get; set; }
+    public double VisitorsOut { get; set; }
+    public double VisitorSpending { get; set; }
+    public double SpendingAway { get; set; }
 }
 
 public sealed class Analysis
@@ -89,6 +97,9 @@ public sealed class Analysis
     public Dictionary<string, GatewayLoad> WorldConnections { get; set; } = new();
     /// <summary>By city id: the city as the mod would estimate it on day 0 (people, land, demand).</summary>
     public Dictionary<string, CityEstimate> Estimates { get; set; } = new();
+    /// <summary>By link id: visitors a day on it on day 0 (step 9e), an estimate. During play they add to the link's
+    /// traffic (visits.tripLoad each); the day-0 prices above leave them out, as they leave out commuters.</summary>
+    public Dictionary<string, double> LinkVisitors { get; set; } = new();
     public string EngineVersion { get; set; } = LandedCostEngine.EngineVersion;
 }
 
@@ -289,6 +300,11 @@ public static class Playground
             double? Sell(string city, string good) => signals.Signals.FirstOrDefault(x => x.CityId == city && x.ResourceId == good)?.Sell.Target;
             foreach (var l in traffic.Links.Values) result.Links[l.LinkId] = l;
             foreach (var g in traffic.Gateways.Values) result.WorldConnections[g.CityId] = g;
+            // Every city as the mod would estimate it on day 0, visiting each other (step 9e).
+            var estimates = model.Cities.ToDictionary(c => c.Id, c => ModRuntime.Estimate(state.Snapshots.First(s => s.CityId == c.Id), model.Settings));
+            var visitors = new SortedDictionary<string, double>(StringComparer.Ordinal);
+            PeopleDynamics.Visits(estimates.Values.ToList(), state.Manifest, visitors);
+            foreach (var kv in visitors) result.LinkVisitors[kv.Key] = kv.Value;
             foreach (var c in model.Cities)
             {
                 var snapshot = state.Snapshots.First(s => s.CityId == c.Id);
@@ -313,7 +329,7 @@ public static class Playground
                 }
                 // What each industry here pays for its inputs per unit made, input by input.
                 var cityModel = CityModel.FromSnapshot(snapshot, model.Settings);
-                result.Estimates[c.Id] = Estimate(snapshot, model.Settings, (g) => traffic.SalesOf(c.Id, g));
+                result.Estimates[c.Id] = Estimate(estimates[c.Id], model.Settings, (g) => traffic.SalesOf(c.Id, g));
                 foreach (var ind in cityModel.Industries.Values.Where(i => i.Capacity > 0 && goods.ContainsKey(i.Good)))
                     goods[ind.Good].Production.Add(new ProductionCost
                     {
@@ -342,6 +358,7 @@ public static class Playground
             result.Errors.AddRange(ex.Problems);
             result.Cities.Clear();
             result.Estimates.Clear();
+            result.LinkVisitors.Clear();
             result.Markets.Clear();
             result.Links.Clear();
             result.WorldConnections.Clear();
@@ -350,15 +367,21 @@ public static class Playground
     }
 
     /// <summary>A city as the mod would estimate it on day 0, with its demand per zone (an estimate).</summary>
-    public static CityEstimate Estimate(CitySnapshot snapshot, ModelParameters settings, Func<string, double>? regionalSales = null)
+    public static CityEstimate Estimate(CitySnapshot snapshot, ModelParameters settings, Func<string, double>? regionalSales = null) =>
+        Estimate(ModRuntime.Estimate(snapshot, settings), settings, regionalSales);
+
+    /// <summary>The same, for a city already estimated (with its visitors, step 9e).</summary>
+    public static CityEstimate Estimate(CityModel city, ModelParameters settings, Func<string, double>? regionalSales = null)
     {
-        var city = ModRuntime.Estimate(snapshot, settings);
+        var visits = city.VisitFigures();
         var estimate = new CityEstimate
         {
             Population = city.TotalPopulation(), Homes = city.Housing, ZonedHomes = city.ZonedHomes,
             Demand = PeopleDynamics.Demand(city, settings, regionalSales),
             ShopJobs = city.People.Values.Sum(g => g.ShopJobs), ServiceJobs = city.People.Values.Sum(g => g.ServiceJobs),
             Unemployment = city.UnemploymentRate() * 100,
+            VisitorsIn = city.Visits.VisitorsIn, TouristsIn = city.Visits.TouristsIn, VisitorsOut = city.Visits.DayTripsOut + city.Visits.OvernightStaysOut,
+            VisitorSpending = visits.SpendingIn ?? 0, SpendingAway = visits.SpendingAway ?? 0,
         };
         foreach (ZoneType z in Enum.GetValues(typeof(ZoneType)))
         {

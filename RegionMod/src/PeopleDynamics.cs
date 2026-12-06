@@ -360,8 +360,12 @@ namespace Regions.Mod
         /// <param name="cities">The cities taking part; cities without people are skipped.</param>
         /// <param name="regionalSales">What the region's other cities buy from (city, good) per day, or null (none known).</param>
         /// <param name="commutersByLink">If given, receives the daily commuters on each link.</param>
+        /// <param name="visitorsByLink">If given, receives the visitors on each link (step 9e).</param>
+        /// <param name="incomingTrips">Trips by residents of cities not taking part (the loaded city, read from the game):
+        /// credited to the cities here they can reach (step 9e).</param>
         public static void Step(IReadOnlyList<CityModel> cities, RegionManifest manifest, Func<string, string, double>? regionalSales = null,
-                                IDictionary<string, double>? commutersByLink = null)
+                                IDictionary<string, double>? commutersByLink = null, IDictionary<string, double>? visitorsByLink = null,
+                                IReadOnlyList<TripsOut>? incomingTrips = null)
         {
             var settings = manifest.Parameters;
             var r = settings.People;
@@ -422,12 +426,164 @@ namespace Regions.Mod
                         gb.Employed += hired; gb.Vacancies -= hired; gb.Unemployed += n - hired;
                     }
 
-            // 4. Abroad (within what may still leave), 5. homes where jobs are open, then 6. businesses and spending.
+            // 4. Abroad (within what may still leave), 5. homes where jobs are open, 6. visits (step 9e: nobody moves, the
+            //    spending does), then 7. businesses and spending.
             foreach (var c in cities)
                 Abroad(c, r.ImmigrationRate, r.EmigrationThreshold, r.EmigrationRate, leaveLimit: g => mayLeave.TryGetValue((c.CityId, g), out var most) ? most : 0);
             foreach (var c in cities) BuildHomes(c, r);
+            Visits(cities, manifest, visitorsByLink, incomingTrips);
             foreach (var c in cities)
                 BusinessesAndSpending(c, settings, regionalSales == null ? null : g => regionalSales(c.CityId, g));
         }
+
+        /// <summary>A city's attraction for visitors and tourists (step 9e): its shops' capacity for the visit good, a day.</summary>
+        public static double Attraction(CityModel c, string good) => Math.Max(0, c.Capacity(good));
+
+        /// <summary>
+        /// The cities each city's residents can visit (step 9e): for each pair joined by a direct link that is not broken and
+        /// no longer than VisitRule.TripMaxKm, the shortest such link (the first by link id on a tie). Either direction:
+        /// visitors go and come back. Keyed by city id, destinations in city id order.
+        /// </summary>
+        public static SortedDictionary<string, List<(string City, string LinkId, double Km)>> TripReach(RegionManifest manifest, VisitRule rule)
+        {
+            var best = new SortedDictionary<string, SortedDictionary<string, (string LinkId, double Km)>>(StringComparer.Ordinal);
+            foreach (var l in manifest.Links.Where(l => !l.Broken && l.DistanceKm <= rule.TripMaxKm && l.A.CityId != l.B.CityId)
+                                            .OrderBy(l => l.LinkId, StringComparer.Ordinal))
+                foreach (var (from, to) in new[] { (l.A.CityId, l.B.CityId), (l.B.CityId, l.A.CityId) })
+                {
+                    if (!best.TryGetValue(from, out var dests)) best[from] = dests = new SortedDictionary<string, (string, double)>(StringComparer.Ordinal);
+                    if (!dests.TryGetValue(to, out var known) || l.DistanceKm < known.Km) dests[to] = (l.LinkId, l.DistanceKm);
+                }
+            var reach = new SortedDictionary<string, List<(string City, string LinkId, double Km)>>(StringComparer.Ordinal);
+            foreach (var kv in best) reach[kv.Key] = kv.Value.Select(d => (d.Key, d.Value.LinkId, d.Value.Km)).ToList();
+            return reach;
+        }
+
+        /// <summary>
+        /// Visiting over the given cities for one period (step 9e, settings: Visits). Nobody moves: populations never change.
+        ///   1. Tourists from abroad: VisitRule.TouristRate x each city's attraction (Attraction); each spends TouristSpending
+        ///      there.
+        ///   2. Each city's residents: residents x DayTripShare day trips and x OvernightShare overnight stays, when some
+        ///      linked city here within TripMaxKm has shops (TripReach); split over those cities by pull, attraction / (1 +
+        ///      km / DistanceDecayKm). What they spend (DayTripSpending, OvernightSpending) is taken from their home's use of
+        ///      the visit good (GoodUse.SpendingAway; the trips are scaled down so that is never more than its households'
+        ///      use) and added to the visited city's (GoodUse.VisitorSpending): spending between these cities is moved,
+        ///      never made or lost.
+        ///   3. Trips by residents of a city not here (<paramref name="incomingTrips"/>: the loaded city's, which the game
+        ///      decided and the mod only reads) are split the same way over the cities here they can reach, and credited to
+        ///      them; the rest went somewhere outside the region.
+        /// Every city here starts the period with no visitors. A missing visit good, or no visiting settings, means none.
+        /// </summary>
+        public static void Visits(IReadOnlyList<CityModel> cities, RegionManifest manifest, IDictionary<string, double>? visitorsByLink = null,
+                                  IReadOnlyList<TripsOut>? incomingTrips = null)
+        {
+            var rule = manifest.Parameters.Visits;
+            var list = cities.Where(c => c.People.Count > 0).OrderBy(c => c.CityId, StringComparer.Ordinal).ToList();
+            foreach (var c in list) ResetVisits(c);
+            var good = rule == null ? null : manifest.Parameters.Goods.FirstOrDefault(g => g.Id == rule.Good);
+            if (rule == null || good == null) return;
+            var byId = list.ToDictionary(c => c.CityId, StringComparer.Ordinal);
+
+            // 1. Tourists from abroad.
+            foreach (var c in list)
+            {
+                var tourists = Math.Max(0, rule.TouristRate) * Attraction(c, good.Id);
+                if (!(tourists > 0)) continue;
+                c.Visits.TouristsIn += tourists;
+                Use(c, good.Id).VisitorSpending += tourists * Math.Max(0, rule.TouristSpending);
+            }
+
+            // 2. Residents' trips to the other cities here, 3. trips from a city not here.
+            var reach = TripReach(manifest, rule);
+            List<(CityModel City, string LinkId, double Pull)> Destinations(string from) =>
+                (reach.TryGetValue(from, out var d) ? d : new List<(string City, string LinkId, double Km)>())
+                    .Where(x => byId.ContainsKey(x.City))
+                    .Select(x => (byId[x.City], x.LinkId, Attraction(byId[x.City], good.Id) / (1 + x.Km / Math.Max(1e-9, rule.DistanceDecayKm))))
+                    .Where(x => x.Item3 > 0).ToList();
+            foreach (var c in list)
+            {
+                var destinations = Destinations(c.CityId);
+                if (destinations.Count == 0 || !c.Uses.TryGetValue(good.Id, out var home)) continue;
+                var residents = c.TotalPopulation();
+                var (day, night) = (residents * Math.Max(0, rule.DayTripShare), residents * Math.Max(0, rule.OvernightShare));
+                var spending = day * Math.Max(0, rule.DayTripSpending) + night * Math.Max(0, rule.OvernightSpending);
+                if (!(day + night > 0)) continue;
+                // Residents can spend away only what they spend at all.
+                var scale = spending > 0 ? Math.Min(1, Math.Max(0, home.HouseholdUse + home.RetailUse) / spending) : 1;
+                (day, night) = (day * scale, night * scale);
+                c.Visits.DayTripsOut += day;
+                c.Visits.OvernightStaysOut += night;
+                home.SpendingAway += spending * scale;
+                Spread(destinations, day, night, rule, good.Id, visitorsByLink);
+            }
+            foreach (var t in (incomingTrips ?? Array.Empty<TripsOut>()).OrderBy(t => t.FromCityId, StringComparer.Ordinal))
+            {
+                if (byId.ContainsKey(t.FromCityId)) continue;   // a city here makes its own trips
+                var destinations = Destinations(t.FromCityId);
+                if (destinations.Count > 0) Spread(destinations, Math.Max(0, t.DayTrips), Math.Max(0, t.OvernightStays), rule, good.Id, visitorsByLink);
+            }
+        }
+
+        private static void Spread(List<(CityModel City, string LinkId, double Pull)> destinations, double day, double night, VisitRule rule,
+                                   string good, IDictionary<string, double>? visitorsByLink)
+        {
+            var total = destinations.Sum(d => d.Pull);
+            foreach (var (city, linkId, pull) in destinations)
+            {
+                var share = pull / total;
+                var visitors = (day + night) * share;
+                city.Visits.VisitorsIn += visitors;
+                Use(city, good).VisitorSpending += share * (day * Math.Max(0, rule.DayTripSpending) + night * Math.Max(0, rule.OvernightSpending));
+                if (visitorsByLink != null && visitors > 0)
+                    visitorsByLink[linkId] = (visitorsByLink.TryGetValue(linkId, out var v) ? v : 0) + visitors;
+            }
+        }
+
+        /// <summary>
+        /// The game stand-in's own visiting for one period (step 9e, SIMULATOR ONLY: in CS2 the game does this itself, and
+        /// the mod never adds visitors to the loaded city). Tourists come from abroad (TouristRate x attraction, as
+        /// TourismSystem spawns them from the city's attractiveness), and residents x DayTripShare and x OvernightShare go
+        /// out on Travel leisure trips whatever lies beyond the city's outside connections (V-42), taking their spending with
+        /// them. Nobody from the region's other cities is added. The mod reads the trips out (CitySnapshot.Visits).
+        /// </summary>
+        public static void GameVisits(CityModel c, ModelParameters settings)
+        {
+            var rule = settings.Visits;
+            ResetVisits(c);
+            var good = rule == null ? null : settings.Goods.FirstOrDefault(g => g.Id == rule.Good);
+            if (rule == null || good == null || c.People.Count == 0 || !c.Uses.TryGetValue(good.Id, out var home)) return;
+            var tourists = Math.Max(0, rule.TouristRate) * Attraction(c, good.Id);
+            c.Visits.TouristsIn = tourists;
+            home.VisitorSpending = tourists * Math.Max(0, rule.TouristSpending);
+            var residents = c.TotalPopulation();
+            var (day, night) = (residents * Math.Max(0, rule.DayTripShare), residents * Math.Max(0, rule.OvernightShare));
+            var spending = day * Math.Max(0, rule.DayTripSpending) + night * Math.Max(0, rule.OvernightSpending);
+            if (!(day + night > 0)) return;
+            var scale = spending > 0 ? Math.Min(1, Math.Max(0, home.HouseholdUse + home.RetailUse) / spending) : 1;
+            c.Visits.DayTripsOut = day * scale;
+            c.Visits.OvernightStaysOut = night * scale;
+            home.SpendingAway = spending * scale;
+        }
+
+        private static void ResetVisits(CityModel c)
+        {
+            c.Visits = new VisitState();
+            foreach (var u in c.Uses.Values) { u.VisitorSpending = 0; u.SpendingAway = 0; }
+        }
+
+        private static GoodUse Use(CityModel c, string good)
+        {
+            if (!c.Uses.TryGetValue(good, out var use)) c.Uses[good] = use = new GoodUse { Good = good };
+            return use;
+        }
+    }
+
+    /// <summary>Trips out of a city that the region does not simulate this period: the loaded city's residents' day trips
+    /// and overnight stays, as the game made them (step 9e, read only, V-42).</summary>
+    public sealed class TripsOut
+    {
+        public string FromCityId { get; set; } = "";
+        public double DayTrips { get; set; }
+        public double OvernightStays { get; set; }
     }
 }
