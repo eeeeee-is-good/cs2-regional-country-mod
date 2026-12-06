@@ -130,14 +130,34 @@ namespace Regions.Contracts
     /// <summary>Jobs, homes, commuting and migration, per period.</summary>
     public sealed class PeopleRule
     {
-        /// <summary>Share of people employed at the start; sizes the jobs not tied to the simulated industries.</summary>
+        /// <summary>Share of people employed at the start, when a city's jobs are not reported; sizes its local jobs (shops
+        /// and services: the jobs not tied to the simulated industries).</summary>
         public double InitialEmploymentRate { get; set; } = 0.95;
-        /// <summary>Homes at the start, as a share of the population. Homes never grow by themselves.</summary>
+        /// <summary>Local jobs per person are at least this, when a city's jobs are not reported. A city whose industries
+        /// alone employ everyone still has shops and services, so it does not empty out when its industry shrinks.</summary>
+        public double MinLocalJobShare { get; set; } = 0.4;
+        /// <summary>Homes at the start, as a share of the population, when a city's homes are not reported.</summary>
         public double InitialHousingRatio { get; set; } = 1.05;
+        /// <summary>Land zoned for homes at the start, as a multiple of the homes, when a city's zoning is not reported.
+        /// Homes are only built on zoned land; a closed city never zones more by itself.</summary>
+        public double ZonedHousingRatio { get; set; } = 1.2;
+        /// <summary>Most new homes per period, as a share of the homes (housing demand, on land the player zoned). Homes
+        /// are built only where jobs are open, unemployment is low and few homes are free; they never shrink.</summary>
+        public double HousingGrowth { get; set; } = 0.003;
+        /// <summary>Homes are built while fewer than this share of the homes are free...</summary>
+        public double FreeHousingTarget { get; set; } = 0.05;
+        /// <summary>...and unemployment is below this.</summary>
+        public double HousingDemandUnemployment { get; set; } = 0.08;
+        /// <summary>Most of a group that may leave a city per period: moves to other cities and departures abroad together.
+        /// Closed cities only; the game itself decides in the loaded city.</summary>
+        public double MaxDepartureShare { get; set; } = 0.01;
         /// <summary>Daily commuting is possible over a direct link no longer than this.</summary>
         public double CommuteMaxKm { get; set; } = 60;
         /// <summary>Share of the unemployment gap times the group that moves to a linked city per period.</summary>
         public double MigrationRate { get; set; } = 0.25;
+        /// <summary>People only move for a gap in unemployment larger than this; only the part above it counts. Movers take
+        /// their local jobs with them, so small gaps close slowly and would otherwise keep people sloshing between cities.</summary>
+        public double MigrationMinGap { get; set; } = 0.01;
         /// <summary>Most of a group that may leave a city for another per period.</summary>
         public double MaxMigrationShare { get; set; } = 0.02;
         /// <summary>Arrivals from abroad per period, as a share of open jobs (needs free homes).</summary>

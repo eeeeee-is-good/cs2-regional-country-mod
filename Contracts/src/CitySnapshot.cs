@@ -36,6 +36,10 @@ namespace Regions.Contracts
 
         /// <summary>Homes, counted in people. null = not reported.</summary>
         public double? Housing { get; set; }
+
+        /// <summary>Homes the player has zoned for, built or not, counted in people. Homes are only built up to this.
+        /// null = not reported (then Housing x PeopleRule.ZonedHousingRatio).</summary>
+        public double? ZonedHomes { get; set; }
     }
 
     /// <summary>One people group in one city. null = not reported.</summary>

@@ -8,15 +8,17 @@ namespace Regions.Mod
     /// <summary>
     /// People, jobs, homes and businesses, run once per period after goods react (settings: People, Economy, and the
     /// industries' JobsPerUnit):
-    ///   jobs from output -> employment -> commuting over short links -> migration along links toward lower
-    ///   unemployment, capped by free homes -> arrivals from and departures abroad -> companies open and close
+    ///   jobs from output, plus local jobs that follow the population -> employment -> commuting over short links
+    ///   -> migration along links toward lower unemployment, capped by free homes -> arrivals from and departures
+    ///   abroad (departures capped per period) -> homes built where jobs are open -> companies open and close
     ///   -> household spending follows employment.
     /// The pieces are public so the game stand-in can use the local ones (employment, businesses, spending) with its
     /// own, unmodded immigration. Deliberately not forced to balance: lags and caps leave normal unemployment.
     /// </summary>
     public static class PeopleDynamics
     {
-        /// <summary>Gives one city a population, homes, the jobs not tied to its industries, and room for new companies.</summary>
+        /// <summary>Gives one city a population, homes, local jobs (the jobs not tied to its industries), and room for new
+        /// companies.</summary>
         public static void Attach(CityModel city, ModelParameters settings, IReadOnlyDictionary<string, double>? population = null)
         {
             foreach (var group in settings.PeopleGroups)
@@ -26,11 +28,25 @@ namespace Regions.Mod
                     Population = population != null && population.TryGetValue(group.Id, out var n) ? n : group.DefaultPopulation,
                 };
             city.Housing = city.TotalPopulation() * settings.People.InitialHousingRatio;
+            city.ZonedHomes = city.Housing * settings.People.ZonedHousingRatio;
             foreach (var g in city.People.Values)
-                g.OtherJobs = Math.Max(0, g.Population * settings.People.InitialEmploymentRate - IndustryJobs(city, settings, g.GroupId));
+                g.LocalJobsPerPerson = LocalJobsPerPerson(g.Population, IndustryJobs(city, settings, g.GroupId), null, settings.People);
             foreach (var ind in city.Industries.Values) ind.Space = ind.Companies * settings.Economy.InitialSpaceRatio;
             Employment(city, settings);
             city.InitialSpending = Spending(city, settings);
+        }
+
+        /// <summary>
+        /// Local jobs (shops and services) per person in one group, when a city is set up. With its jobs reported, they
+        /// are the jobs its industries do not account for. Otherwise they make up InitialEmploymentRate with the
+        /// industry jobs, but are never fewer than MinLocalJobShare: a city whose industry alone employs everyone still
+        /// has shops and services. Below 1 per person, so growth that brings its own local jobs stays bounded.
+        /// </summary>
+        public static double LocalJobsPerPerson(double population, double industryJobs, double? reportedJobs, PeopleRule rule)
+        {
+            if (population <= 0) return rule.MinLocalJobShare;
+            if (reportedJobs is double jobs) return Math.Max(0, jobs - industryJobs) / population;
+            return Math.Max(rule.MinLocalJobShare, (rule.InitialEmploymentRate * population - industryJobs) / population);
         }
 
         public static double JobsPerUnit(ModelParameters settings, string industryId, string group) =>
@@ -42,23 +58,32 @@ namespace Regions.Mod
         public static double Spending(CityModel c, ModelParameters settings) =>
             c.People.Values.Sum(g => g.Employed + settings.People.UnemployedSpending * g.Unemployed);
 
-        /// <summary>Jobs from today's output, and who in the city fills them. Resets commuting.</summary>
+        /// <summary>Jobs from today's output and the local jobs of today's population, and who in the city fills them.
+        /// Resets commuting.</summary>
         public static void Employment(CityModel c, ModelParameters settings)
         {
             foreach (var g in c.People.Values)
             {
+                g.OtherJobs = g.LocalJobsPerPerson * g.Population;
                 g.Jobs = g.OtherJobs + IndustryJobs(c, settings, g.GroupId);
                 g.Employed = Math.Min(g.Population, g.Jobs);
                 g.Unemployed = g.Population - g.Employed;
                 g.Vacancies = g.Jobs - g.Employed;
+                g.CommutersIn = 0;
             }
             c.CommutersIn = c.CommutersOut = 0;
         }
 
-        /// <summary>People arriving from and leaving for outside the city: arrivals fill open jobs where homes are free (at
-        /// most <paramref name="limit"/> of a group, when given); high unemployment sends people away.</summary>
-        public static void Abroad(CityModel c, double immigrationRate, double emigrationThreshold, double emigrationRate,
-                                  Func<string, double?>? limit = null)
+        /// <summary>
+        /// People arriving from and leaving for outside the city: arrivals fill open jobs where homes are free (at most
+        /// <paramref name="limit"/> of a group, when given); high unemployment sends people away (at most
+        /// <paramref name="leaveLimit"/> of a group, when given). People who leave for lack of work leave their local jobs
+        /// behind (the shops and services stay, up to InitialEmploymentRate per person), so unemployment falls as they
+        /// go and the outflow stops. Otherwise local jobs would shrink with the people, unemployment would never fall,
+        /// and a city whose industry died would empty out.
+        /// </summary>
+        public static void Abroad(CityModel c, double immigrationRate, double emigrationThreshold, double emigrationRate, PeopleRule rule,
+                                  Func<string, double?>? limit = null, Func<string, double?>? leaveLimit = null)
         {
             foreach (var g in c.People.Values)
             {
@@ -71,9 +96,42 @@ namespace Regions.Mod
                 if (g.Population > 0 && g.Unemployed / g.Population > emigrationThreshold)
                 {
                     var leave = emigrationRate * g.Unemployed;
+                    if (leaveLimit?.Invoke(g.GroupId) is double cap) leave = Math.Min(leave, Math.Max(0, cap));
+                    if (leave <= 0) continue;
+                    var before = g.Population;
                     g.Population -= leave; g.Unemployed -= leave; c.InternationalDepartures += leave;
+                    KeepLocalJobs(g, before, rule);
                 }
             }
+        }
+
+        /// <summary>A group's population fell from <paramref name="before"/> but its local jobs stay: more per person, up to
+        /// InitialEmploymentRate (never lowered).</summary>
+        public static void KeepLocalJobs(GroupState g, double before, PeopleRule rule)
+        {
+            if (g.Population <= 0 || before <= g.Population) return;
+            var kept = g.LocalJobsPerPerson * before / g.Population;
+            g.LocalJobsPerPerson = Math.Max(g.LocalJobsPerPerson, Math.Min(kept, rule.InitialEmploymentRate));
+        }
+
+        /// <summary>
+        /// Housing demand: where fewer than FreeHousingTarget of the homes are free, unemployment is below
+        /// HousingDemandUnemployment and jobs are open, homes are built for the open jobs plus the free share, at most
+        /// HousingGrowth of the homes per period, and only on land zoned for homes (ZonedHomes). Bounded: it needs open
+        /// jobs and zoned land, and newcomers bring fewer than one local job each. Homes never shrink. Returns the homes
+        /// built.
+        /// </summary>
+        public static double BuildHomes(CityModel c, PeopleRule rule)
+        {
+            if (c.People.Count == 0) return 0;
+            var free = c.FreeHousing();
+            var target = rule.FreeHousingTarget * c.Housing;
+            var vacancies = c.Vacancies();
+            if (free >= target || vacancies <= 0 || c.UnemploymentRate() >= rule.HousingDemandUnemployment) return 0;
+            var build = Math.Min(Math.Min(rule.HousingGrowth * c.Housing, vacancies + target - free), c.ZonedHomes - c.Housing);
+            if (!(build > 0)) return 0;
+            c.Housing += build;
+            return build;
         }
 
         /// <summary>Companies open where selling pays and there is room and staff, and close when idle. Then household use
@@ -136,6 +194,11 @@ namespace Regions.Mod
             // 1. Jobs and local employment.
             foreach (var c in cities) Employment(c, settings);
 
+            // Most of each group that may leave each city this period: moves to other cities and departures abroad together.
+            var mayLeave = new Dictionary<(string City, string Group), double>();
+            foreach (var c in cities)
+                foreach (var g in c.People.Values) mayLeave[(c.CityId, g.GroupId)] = r.MaxDepartureShare * g.Population;
+
             // Usable direct links between these cities, in link-id order (deterministic).
             var links = manifest.Links
                 .Where(l => !l.Broken && byId.ContainsKey(l.A.CityId) && byId.ContainsKey(l.B.CityId))
@@ -150,12 +213,13 @@ namespace Regions.Mod
                         if (!a.People.TryGetValue(g, out var ga) || !b.People.TryGetValue(g, out var gb)) continue;
                         var n = Math.Min(ga.Unemployed, gb.Vacancies);
                         if (n <= 0) continue;
-                        ga.Unemployed -= n; ga.Employed += n; gb.Vacancies -= n;
+                        ga.Unemployed -= n; ga.Employed += n; gb.Vacancies -= n; gb.CommutersIn += n;
                         a.CommutersOut += n; b.CommutersIn += n;
                         if (commutersByLink != null) commutersByLink[l.LinkId] = (commutersByLink.TryGetValue(l.LinkId, out var c) ? c : 0) + n;
                     }
 
-            // 3. Migration toward lower unemployment along any link, capped by free homes at the destination.
+            // 3. Migration toward lower unemployment along any link (for a gap above MigrationMinGap), capped by free homes
+            //    at the destination and by what may leave.
             foreach (var l in links)
                 foreach (var (from, to) in new[] { (l.A.CityId, l.B.CityId), (l.B.CityId, l.A.CityId) })
                     foreach (var g in groups)
@@ -164,10 +228,12 @@ namespace Regions.Mod
                         if (!a.People.TryGetValue(g, out var ga) || !b.People.TryGetValue(g, out var gb) || ga.Population <= 0) continue;
                         var ua = ga.Unemployed / ga.Population;
                         var ub = gb.Population > 0 ? gb.Unemployed / gb.Population : 0;
-                        if (ua <= ub) continue;
-                        var n = Math.Min(Math.Min(r.MigrationRate * (ua - ub) * ga.Population, r.MaxMigrationShare * ga.Population),
-                                         Math.Min(ga.Unemployed, b.FreeHousing()));
+                        var gap = ua - ub - r.MigrationMinGap;
+                        if (gap <= 0) continue;
+                        var n = Math.Min(Math.Min(r.MigrationRate * gap * ga.Population, r.MaxMigrationShare * ga.Population),
+                                         Math.Min(Math.Min(ga.Unemployed, b.FreeHousing()), mayLeave[(from, g)]));
                         if (n <= 0) continue;
+                        mayLeave[(from, g)] -= n;
                         ga.Population -= n; ga.Unemployed -= n; a.InternalDepartures += n;
                         gb.Population += n; b.InternalArrivals += n;
                         // A newcomer takes a vacancy if there is one, otherwise is unemployed there.
@@ -175,8 +241,10 @@ namespace Regions.Mod
                         gb.Employed += hired; gb.Vacancies -= hired; gb.Unemployed += n - hired;
                     }
 
-            // 4. Abroad, then 5. businesses and spending.
-            foreach (var c in cities) Abroad(c, r.ImmigrationRate, r.EmigrationThreshold, r.EmigrationRate);
+            // 4. Abroad (within what may still leave), 5. homes where jobs are open, then 6. businesses and spending.
+            foreach (var c in cities)
+                Abroad(c, r.ImmigrationRate, r.EmigrationThreshold, r.EmigrationRate, r, leaveLimit: g => mayLeave.TryGetValue((c.CityId, g), out var most) ? most : 0);
+            foreach (var c in cities) BuildHomes(c, r);
             foreach (var c in cities) BusinessesAndSpending(c, settings, g => sellPrice(c.CityId, g));
         }
     }

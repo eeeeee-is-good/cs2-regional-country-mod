@@ -70,7 +70,7 @@ public class PeopleTests
     {
         var sim = Sim("corridor");
         var carford = sim.City("carford");
-        foreach (var g in carford.People.Values) g.OtherJobs += 200;     // a new business park in Carford
+        foreach (var g in carford.People.Values) g.LocalJobsPerPerson += 200 / g.Population;     // a new business park in Carford
         var midwayPopulation = sim.City("midway").TotalPopulation();
         sim.Run(1);
         Assert.True(carford.CommutersIn > 0);                              // Midway is 60 km away: workers commute
@@ -95,7 +95,11 @@ public class PeopleTests
     public void No_idle_workers_means_no_new_capacity()
     {
         var sim = Sim("G03");
-        foreach (var g in sim.Cities.Values.SelectMany(c => c.People.Values)) g.OtherJobs += 10_000; // everyone employed
+        // Everyone employed: local jobs take everyone the industries do not (so the mill can staff only a little more
+        // output, and no worker is idle to staff new companies).
+        foreach (var c in sim.Cities.Values)
+            foreach (var g in c.People.Values)
+                g.LocalJobsPerPerson = Math.Max(0, 1 - c.Industries.Values.Sum(i => i.Output * Regions.Mod.PeopleDynamics.JobsPerUnit(sim.Settings, i.IndustryId, g.GroupId)) / g.Population);
         var mill = sim.Industry("ironvale");
         var startCapacity = mill.Capacity;
         sim.Run(20);

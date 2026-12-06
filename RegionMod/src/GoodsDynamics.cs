@@ -50,7 +50,7 @@ namespace Regions.Mod
     /// elasticities around reference prices, with a lag and caps (settings: Economy, and each good's PriceSensitivity).
     /// Industries follow their margin: selling price minus the cost of their inputs, against the same at normal prices,
     /// so a dearer input cuts output down the chain. Output never exceeds capacity, nor what the city can sell when it
-    /// has no way to export.
+    /// has no way to export, nor the share of capacity the city's workers can staff (StaffedShare).
     /// SIMULATOR ONLY: in a real loaded city, CS2's own households and companies react, and the engine must never add a
     /// second reaction on top (the engine's demand stays fixed).
     /// </summary>
@@ -95,6 +95,8 @@ namespace Regions.Mod
                 var ratio = ((sell(ind.Good) ?? basePrice) - (inputCost - ind.ReferenceInputCost.Value)) / Math.Max(basePrice, 1e-9);
                 var wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(ratio, 1e-9), r.SupplyElasticity));
                 if (sellable?.Invoke(ind.Good) is double most) wanted = Math.Min(wanted, Math.Max(0, most));
+                // A factory needs workers: understaffed, it makes at most its staffed share of capacity.
+                wanted = Math.Min(wanted, capacity * StaffedShare(city, settings, ind));
                 // An input no offer can bring in is limited to what the city makes of it itself.
                 foreach (var kv in inputs.Where(kv => kv.Value > 0 && buy(kv.Key) == null))
                     wanted = Math.Min(wanted, city.Output(kv.Key) / kv.Value);
@@ -103,6 +105,28 @@ namespace Regions.Mod
                 ind.Output = Math.Max(0, Math.Min(capacity, ind.Output + Math.Max(-cap, Math.Min(cap, move))));
             }
             UpdateChainUse(city, settings);
+        }
+
+        /// <summary>
+        /// Share of an industry's capacity its city can staff: the lowest, over the groups it employs (JobsPerUnit above
+        /// 0), of workers available (the group's people plus those commuting in, last period) over workers wanted (the
+        /// group's local jobs plus every industry's jobs at full capacity), at most 1. 1 when people are not simulated.
+        /// Uses only the city's state, so it is deterministic and never depends on today's output.
+        /// </summary>
+        public static double StaffedShare(CityModel city, ModelParameters settings, IndustryState industry)
+        {
+            if (city.People.Count == 0) return 1;
+            var definition = settings.Industries.FirstOrDefault(i => i.Id == industry.IndustryId);
+            if (definition == null) return 1;
+            var share = 1.0;
+            foreach (var kv in definition.JobsPerUnit.Where(kv => kv.Value > 0).OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                if (!city.People.TryGetValue(kv.Key, out var g)) continue;   // a group the city does not simulate
+                var wanted = g.LocalJobsPerPerson * g.Population
+                    + city.Industries.Values.Sum(i => i.Capacity * PeopleDynamics.JobsPerUnit(settings, i.IndustryId, kv.Key));
+                if (wanted > 0) share = Math.Min(share, (g.Population + g.CommutersIn) / wanted);
+            }
+            return Math.Max(0, share);
         }
 
         /// <summary>What the city's industries use up as inputs today, per good.</summary>

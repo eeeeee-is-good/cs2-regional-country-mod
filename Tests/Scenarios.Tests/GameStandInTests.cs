@@ -61,7 +61,7 @@ public class GameStandInTests
         // unmodded game, people arrive from outside to fill them fast, homes permitting.
         var play = Start("corridor", s => { s.Effects.ImmigrationLimit = false; s.Effects.Commuters = false; });
         play.Load("carford");
-        foreach (var g in play.Game.Running!.People.Values) g.OtherJobs += 200;
+        foreach (var g in play.Game.Running!.People.Values) g.LocalJobsPerPerson += 200 / g.Population;
         play.Game.Running.Housing += 1000;
         play.Play(5);
         Assert.True(play.Game.Running.InternationalArrivals > 150, $"the game let in {play.Game.Running.InternationalArrivals}");

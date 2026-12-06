@@ -27,7 +27,8 @@ namespace Regions.Simulator
         public SortedDictionary<string, CitySnapshot> Identities { get; set; } = new SortedDictionary<string, CitySnapshot>(StringComparer.Ordinal);
     }
 
-    /// <summary>A change made during play: the world price of a good, and one city's capacity and use of it, by a percentage.</summary>
+    /// <summary>A change made during play: the world price of a good, and one city's capacity and use of it and its zoning,
+    /// by a percentage.</summary>
     public sealed class RegionChange
     {
         public string Good { get; set; } = "";
@@ -35,6 +36,12 @@ namespace Regions.Simulator
         public string? CityId { get; set; }
         public double CapacityPercent { get; set; }
         public double UsePercent { get; set; }
+        /// <summary>Zoning: land zoned for homes changes by this much. Homes are then built as demand allows; built homes
+        /// are never demolished.</summary>
+        public double HomesPercent { get; set; }
+        /// <summary>Zoning: zoned industrial space (room for companies) of all the city's industries changes by this much.
+        /// Companies then open into it where selling pays and idle workers can staff them.</summary>
+        public double IndustryPercent { get; set; }
     }
 
     /// <summary>One city and good on one played day.</summary>
@@ -52,6 +59,10 @@ namespace Regions.Simulator
         public double? Capacity { get; set; }
         public double? Companies { get; set; }
         public double? Population { get; set; }
+        /// <summary>Homes, in people.</summary>
+        public double? Homes { get; set; }
+        /// <summary>Land zoned for homes, in people.</summary>
+        public double? ZonedHomes { get; set; }
         public double? Unemployment { get; set; }
         public double? CommutersIn { get; set; }
     }
@@ -164,8 +175,9 @@ namespace Regions.Simulator
         }
 
         /// <summary>
-        /// Makes a change now: the world price of a good, and one city's capacity and use of it. The loaded city changes
-        /// in the game; a closed city changes in the mod's estimate (its save is untouched until it is played again).
+        /// Makes a change now: the world price of a good, one city's capacity and use of it, and that city's zoning for
+        /// homes and industry. The loaded city changes in the game; a closed city changes in the mod's estimate (its save is
+        /// untouched until it is played again).
         /// </summary>
         public void Apply(RegionChange change)
         {
@@ -186,6 +198,10 @@ namespace Regions.Simulator
             {
                 u.BusinessUse *= use; u.HouseholdBaseUse *= use; u.InitialHouseholdUse *= use;
             }
+            // The player zones land: homes and companies come later, as demand allows.
+            city.ZonedHomes = Math.Max(0, Math.Max(city.ZonedHomes, city.Housing) * (1 + change.HomesPercent / 100));
+            foreach (var ind in city.Industries.Values)
+                ind.Space = Math.Max(0, Math.Max(ind.Space, ind.Companies) * (1 + change.IndustryPercent / 100));
             if (!loaded) Storage.WriteEstimate(city);
         }
 
@@ -217,6 +233,8 @@ namespace Regions.Simulator
                         Capacity = makes ? city.Capacity(good) : (double?)null,
                         Companies = makes ? city.Companies(good) : (double?)null,
                         Population = people ? city.TotalPopulation() : (double?)null,
+                        Homes = people ? city.Housing : (double?)null,
+                        ZonedHomes = people ? city.ZonedHomes : (double?)null,
                         Unemployment = people ? city.UnemploymentRate() * 100 : (double?)null,
                         CommutersIn = people ? city.CommutersIn : (double?)null,
                     });

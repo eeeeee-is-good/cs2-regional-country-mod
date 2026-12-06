@@ -382,7 +382,7 @@ namespace Regions.Mod
                         var i = Math.Min(og.Unemployed, vacancies - inbound);
                         var o = Math.Min(unemployed - outbound, og.Vacancies);
                         if (i > 0) { og.Unemployed -= i; og.Employed += i; other.CommutersOut += i; inbound += i; }
-                        if (o > 0) { og.Vacancies -= o; other.CommutersIn += o; outbound += o; }
+                        if (o > 0) { og.Vacancies -= o; og.CommutersIn += o; other.CommutersIn += o; outbound += o; }
                         if (i > 0 || o > 0) commuters[l.LinkId] = (commuters.TryGetValue(l.LinkId, out var c) ? c : 0) + Math.Max(0, i) + Math.Max(0, o);
                     }
                 game.SetCommuters(g.GroupId, inbound, outbound);
@@ -395,10 +395,11 @@ namespace Regions.Mod
                     var other = closed[l.A.CityId == game.CityId ? l.B.CityId : l.A.CityId];
                     if (!other.People.TryGetValue(g.GroupId, out var og) || og.Population <= 0) continue;
                     var rate = og.Unemployed / og.Population;
-                    if (rate <= loadedRate) continue;
+                    var gap = rate - loadedRate - r.MigrationMinGap;
+                    if (gap <= 0) continue;
                     var key = other.CityId + "/" + g.GroupId;
                     var already = clock.MigrantOffers.TryGetValue(key, out var a) ? a : 0;
-                    var n = Math.Min(Math.Min(r.MigrationRate * (rate - loadedRate) * og.Population, r.MaxMigrationShare * og.Population), og.Unemployed) - already;
+                    var n = Math.Min(Math.Min(r.MigrationRate * gap * og.Population, r.MaxMigrationShare * og.Population), og.Unemployed) - already;
                     if (n <= 0) continue;
                     clock.MigrantOffers[key] = already + n;
                     offered += n;

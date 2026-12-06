@@ -11,7 +11,9 @@ namespace Regions.Simulator
     ///   - imports cost the world price, exports fetch the producer price (no region, no freight);
     ///   - people arrive from outside whenever there are open jobs and free homes (settings: Game), from nowhere, unless
     ///     the mod limits them;
-    ///   - businesses and households react to the prices they face, as in the mod's own city model.
+    ///   - businesses and households react to the prices they face, as in the mod's own city model;
+    ///   - homes are built where there is housing demand, on land zoned for homes, by the same rule as closed cities;
+    ///   - understaffed industries make less, as in the mod's own city model (GoodsDynamics.StaffedShare).
     /// The mod changes it only through <see cref="IGameCity"/>. Grouped numbers stand in for the real game's buildings
     /// and citizens; the point is that, with an effect off, the city behaves as if the mod were not there.
     /// </summary>
@@ -110,12 +112,15 @@ namespace Regions.Simulator
                 if (!Commuters.TryGetValue(g.GroupId, out var c)) continue;
                 var inbound = Math.Min(c.Inbound, g.Vacancies);
                 var outbound = Math.Min(c.Outbound, g.Unemployed);
-                g.Vacancies -= inbound; State.CommutersIn += inbound;
+                g.Vacancies -= inbound; g.CommutersIn += inbound; State.CommutersIn += inbound;
                 g.Unemployed -= outbound; g.Employed += outbound; State.CommutersOut += outbound;
             }
             // Unmodded, people arrive from outside whenever there are jobs and homes; the mod may limit how many.
+            // Unmodded departures are not capped: the game decides them.
             PeopleDynamics.Abroad(State, settings.Game.ImmigrationRate, settings.Game.EmigrationThreshold, settings.Game.EmigrationRate,
-                                  g => ImmigrationLimits.TryGetValue(g, out var most) ? most : (double?)null);
+                                  settings.People, g => ImmigrationLimits.TryGetValue(g, out var most) ? most : (double?)null);
+            // Where jobs are open and homes are short, homes are built on zoned land.
+            PeopleDynamics.BuildHomes(State, settings.People);
             PeopleDynamics.BusinessesAndSpending(State, settings, g => ExportPrice(g));
             GrowWithRaisedDemand(settings);
         }

@@ -28,7 +28,7 @@ game constant, and none is fixed in the code.
 | `scarcity` | The supply curve's slope and cap; null = off |
 | `prices` | How fast applied prices move (`maxStepFraction`) |
 | `economy` | How output, household use and companies react per period |
-| `people` | Jobs, homes, commuting, migration and arrivals from abroad per period |
+| `people` | Local jobs, homes and land zoned for homes, commuting, migration, arrivals from and departures abroad per period |
 
 Goods, industries and groups are lists: add or remove them by editing the list. Ids must be unique. Industries refer
 to goods by id; jobs tables refer to groups by id. The engine checks what it uses (`RegionStateValidator`); the

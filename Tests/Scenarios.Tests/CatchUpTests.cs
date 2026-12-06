@@ -86,7 +86,7 @@ public class CatchUpTests
         var plan = play.Switch("ironvale")!;
         Assert.Equal(6, plan.DemandTargets["steel-mill"], 9);                         // 4 + up to half of 4
         var mill = play.Game.Running!.Industries["steel-mill"];
-        foreach (var g in play.Game.Running.People.Values) { g.OtherJobs -= 300; }    // idle workers to staff the new companies
+        foreach (var g in play.Game.Running.People.Values) { g.LocalJobsPerPerson = Math.Max(0, g.LocalJobsPerPerson - 300 / g.Population); }    // idle workers to staff the new companies
         play.Play(30);
         Assert.True(mill.Companies > 4.5, $"companies {mill.Companies}");
         Assert.True(mill.Companies <= 6 + 1e-9);

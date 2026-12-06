@@ -17,7 +17,7 @@ public class RegionPeopleTests
     /// <summary>A business park in the loaded city: 600 more jobs and room for 1000 more people.</summary>
     private static void BusinessPark(PlaySession play)
     {
-        foreach (var g in play.Game.Running!.People.Values) g.OtherJobs += 200;
+        foreach (var g in play.Game.Running!.People.Values) g.LocalJobsPerPerson += 200 / g.Population;
         play.Game.Running.Housing += 1000;
     }
 
@@ -126,7 +126,7 @@ public class RegionPeopleTests
     {
         var play = Start();
         play.Load("lonepeak");
-        foreach (var g in play.Game.Running!.People.Values) g.OtherJobs += 200;
+        foreach (var g in play.Game.Running!.People.Values) g.LocalJobsPerPerson += 200 / g.Population;
         play.Game.Running.Housing += 1000;
         var game = play.Loaded!;
         play.Mod.OnDay(game);
