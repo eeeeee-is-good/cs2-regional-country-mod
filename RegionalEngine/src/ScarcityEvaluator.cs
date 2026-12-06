@@ -102,7 +102,7 @@ namespace Regions.Engine
         internal static IReadOnlyList<SupplierMarket> Solve(QuoteContext ctx)
         {
             var rule = ctx.Manifest.Parameters.Scarcity;
-            if (rule == null || !ctx.Known) return Array.Empty<SupplierMarket>();
+            if (rule == null || !ctx.Known || ctx.Good!.Local) return Array.Empty<SupplierMarket>();   // a local good is not traded
             var basePrice = ctx.Good!.ProducerPrice;
             var cityIds = ctx.Manifest.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal).ToList();
 
@@ -128,7 +128,7 @@ namespace Regions.Engine
                 {
                     if (string.Equals(s, b.CityId, StringComparison.Ordinal)) continue;
                     var route = ctx.RouteBetween(s, b.CityId);
-                    if (route != null) addOn[s + "\u0000" + b.CityId] = route.Cost;
+                    if (route != null) addOn[s + "\u0000" + b.CityId] = ctx.Good!.Weightless ? 0 : route.Cost;   // weightless: no freight
                 }
             var world = buyers.ToDictionary(b => b.CityId, b => ctx.WorldOffers(b.CityId).Where(o => o.Eligible)
                 .Select(o => o.LandedPrice!.Value).DefaultIfEmpty(double.PositiveInfinity).Min(), StringComparer.Ordinal);

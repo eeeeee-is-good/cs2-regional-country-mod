@@ -53,7 +53,7 @@ public class PeopleTests
         var consumerBefore = sim.City("ironvale").Uses["Steel"].HouseholdBaseUse;
 
         var mill = sim.Industry("ironvale");                             // the mill halves: jobs go
-        mill.Companies *= 0.5; mill.BaseOutput *= 0.5; mill.Space *= 0.5;
+        mill.Companies *= 0.5; mill.BaseOutput *= 0.5; sim.City("ironvale").Zoned.Industrial *= 0.5;
         sim.Run(1);
         Assert.True(ironvale.UnemploymentRate() > before + 0.02, $"unemployment {before} -> {ironvale.UnemploymentRate()}");
         Assert.True(sim.City("ironvale").Uses["Steel"].HouseholdBaseUse < consumerBefore); // less income, less spending
@@ -80,15 +80,27 @@ public class PeopleTests
     }
 
     [Fact]
-    public void Shortage_attracts_investment_until_the_shortage_ends()
+    public void Local_demand_attracts_investment_but_a_neighbour_s_shortage_does_not()
     {
+        // Changed in step 9d. Before, Ironvale's mill grew when Carford's demand overloaded it (it sold at 106): investment
+        // followed the selling price. In CS2 (1.7.0f1) industry grows for local demand only (IndustrialDemandSystem), so a
+        // neighbour's shortage leaves it as it is: Ironvale itself uses 700 of its 1200 a day.
         var sim = Sim("G03");                                              // Ironvale overloaded: sells at 106
         var mill = sim.Industry("ironvale");
         var startCapacity = mill.Capacity;
         sim.Run(60);
-        Assert.True(mill.Capacity > startCapacity);
-        Assert.True(mill.Companies <= mill.Space + 1e-9);                  // only in existing industrial buildings
-        Assert.True(sim.History[^1].Of("carford").BuyApplied < 140);       // the shortage price has eased
+        Assert.True(mill.Capacity <= startCapacity + 1e-9);
+        Assert.True(sim.City("ironvale").Demand.Industrial <= 0);
+        Assert.True(sim.History[^1].Of("carford").BuyApplied > 130);       // the shortage stays
+
+        // When Ironvale itself needs more steel (its use rises to 1100 of 1200), the mill grows, into free industrial land.
+        sim = Sim("G03");
+        mill = sim.Industry("ironvale");
+        sim.City("ironvale").Uses["Steel"].BusinessUse += 400;
+        sim.Run(60);
+        Assert.True(mill.Capacity > startCapacity, $"capacity {startCapacity} -> {mill.Capacity}");
+        var ironvale = sim.City("ironvale");
+        Assert.True(ironvale.BuiltLand(ZoneType.Industrial, sim.Settings) <= ironvale.ZonedLand(ZoneType.Industrial, sim.Settings) + 1e-9);
     }
 
     [Fact]
@@ -127,7 +139,7 @@ public class PeopleTests
         var midway = sim.City("midway");
         var population = midway.People.Values.Select(g => g.Population).ToArray();
         var mill = sim.Industry("ironvale");
-        mill.Companies *= 0.5; mill.BaseOutput *= 0.5; mill.Space *= 0.5;
+        mill.Companies *= 0.5; mill.BaseOutput *= 0.5; sim.City("ironvale").Zoned.Industrial *= 0.5;
         sim.Run(20);
         Assert.Equal(population, midway.People.Values.Select(g => g.Population).ToArray());                       // nobody arrives in or leaves an unloaded city
         Assert.Equal(0, midway.InternalArrivals);
@@ -163,7 +175,10 @@ public class PeopleTests
 
         foreach (var (city, g) in sim.Cities.Values.SelectMany(c => c.Industries.Values.Select(i => (c.CityId, i))))
         {
-            Assert.True(g.Companies >= 0 && (g.Companies <= g.Space + 1e-6 || g.Space == 0), $"seed {seed}: {g.Companies} companies > room for {g.Space}");
+            var c = sim.City(city);
+            var zone = Regions.Mod.CityModel.ZoneOf(sim.Settings, g.IndustryId);
+            Assert.True(g.Companies >= 0 && c.BuiltLand(zone, sim.Settings) <= c.ZonedLand(zone, sim.Settings) + 1e-6,
+                        $"seed {seed}: {c.BuiltLand(zone, sim.Settings)} companies on land zoned for {c.ZonedLand(zone, sim.Settings)}");
             var series = sim.History.Select(r => r.Of(city, g.Good).BuyApplied ?? double.NaN).Where(double.IsFinite).ToArray();
             if (series.Length < 60) continue;
             double Amp(int from, int to) => series[from..to].Max() - series[from..to].Min();

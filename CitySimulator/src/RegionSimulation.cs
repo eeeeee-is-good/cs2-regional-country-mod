@@ -27,6 +27,8 @@ namespace Regions.Simulator
         public double? Vacancies { get; set; }
         public double? CommutersOut { get; set; }
         public double? CommutersIn { get; set; }
+        /// <summary>The city's ESTIMATED demand per zone after the period (step 9d); null without people.</summary>
+        public ZoneDemand? Demand { get; set; }
     }
 
     public sealed class PeriodRecord
@@ -100,12 +102,15 @@ namespace Regions.Simulator
                                    g => ModRuntime.Sellable(_engine, state, city, g));
 
             if (PeopleAttached)
-                PeopleDynamics.Step(Cities.Values.Where(c => active.Contains(c.CityId)).ToList(), Scenario.Manifest, (c, g) => Signal(c, g)?.Sell.Applied);
+            {
+                var traffic = _engine.Traffic(state);
+                PeopleDynamics.Step(Cities.Values.Where(c => active.Contains(c.CityId)).ToList(), Scenario.Manifest, (c, g) => traffic.SalesOf(c, g));
+            }
 
             foreach (var id in ids.Where(active.Contains))
             {
                 var previous = Scenario.LatestSnapshots.FirstOrDefault(s => s.CityId == id);
-                if (previous != null) Scenario.Publish(Cities[id].Republish(previous));
+                if (previous != null) Scenario.Publish(Cities[id].Republish(previous, Settings));
             }
 
             var record = new PeriodRecord { Period = Signals.Period };
@@ -123,6 +128,7 @@ namespace Regions.Simulator
                         Vacancies = city.People.Count > 0 ? city.Vacancies() : (double?)null,
                         CommutersOut = city.People.Count > 0 ? city.CommutersOut : (double?)null,
                         CommutersIn = city.People.Count > 0 ? city.CommutersIn : (double?)null,
+                        Demand = city.People.Count > 0 ? city.Demand.Copy() : null,
                     });
                 }
             History.Add(record);

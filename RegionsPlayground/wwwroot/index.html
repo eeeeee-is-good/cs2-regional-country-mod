@@ -125,8 +125,11 @@
           <label class="field"><span>Its capacity (%)</span><input type="number" id="shockCapacity" step="5" value="0"></label>
           <label class="field"><span>Its use (%)</span><input type="number" id="shockUse" step="5" value="0"></label>
           <label class="field"><span>Its land zoned for homes (%)</span><input type="number" id="shockHomes" step="5" value="0"></label>
-          <label class="field"><span>Its zoned industrial space (%)</span><input type="number" id="shockIndustry" step="5" value="0"></label>
-          <div class="small muted">Price, capacity and use apply to the good shown at the top: world +50 for a price shock, capacity -30 for a fire, use -40 for a recession. Zoning is the player's: homes +30 lets homes be built where jobs are open; industrial space +50 gives all its industries room for new companies (they still need idle workers). A change to the loaded city happens in the game; a change to a closed city goes into the mod's estimate.</div>
+          <label class="field"><span>Its zoned industrial land (%)</span><input type="number" id="shockIndustry" step="5" value="0"></label>
+          <label class="field"><span>Its zoned commercial land (%)</span><input type="number" id="shockCommercial" step="5" value="0"></label>
+          <label class="field"><span>Its zoned office land (%)</span><input type="number" id="shockOffice" step="5" value="0"></label>
+          <label class="field"><span>Its land for extractors (%)</span><input type="number" id="shockExtraction" step="5" value="0"></label>
+          <div class="small muted">Price, capacity and use apply to the good shown at the top: world +50 for a price shock, capacity -30 for a fire, use -40 for a recession. Zoning is the player's, one zone at a time: homes +30 lets homes be built where jobs are open; industrial land +50 gives room for new factories (they open for local demand, with idle workers); commercial land for shops (they open where residents spend more than the shops can serve); office land for offices (demand, and free graduates); land for extractors (they open whenever a lot is free). Zoning less never demolishes anything. A change to the loaded city happens in the game; a change to a closed city goes into the mod's estimate.</div>
           <div class="row"><button id="playChange">Apply now</button></div>
         </details>
         <div class="row"><select id="simMetric" aria-label="What to chart">
@@ -144,6 +147,12 @@
           <option value="zonedHomes">Land zoned for homes</option>
           <option value="unemployment">Unemployment (%)</option>
           <option value="commutersIn">Workers commuting in</option>
+          <option value="shopJobs">Shop jobs</option>
+          <option value="serviceJobs">City service jobs</option>
+          <option value="demandResidential">Residential demand (estimate)</option>
+          <option value="demandCommercial">Commercial demand (estimate)</option>
+          <option value="demandIndustrial">Industrial demand (estimate)</option>
+          <option value="demandOffice">Office demand (estimate)</option>
         </select></div>
         <div id="simResult" style="margin-top:8px"></div>
       </div>
@@ -240,6 +249,50 @@ function cityWarning(c) {
     ? `Its industries need about ${num(total)} workers` : `${top.name} needs about ${num(total)} workers`;
   return `${who}; ${c.name} has ${num(people)} people. It will draw people in if homes can be built (zoned land), or make less and shrink.`;
 }
+/** Kinds of company land (step 9d), with their labels. */
+const ZONES = [["extraction", "Extractors (farms, mines, oil)"], ["industrial", "Industrial"], ["commercial", "Commercial (shops)"], ["office", "Office"]];
+const zoneOfIndustry = id => (model.settings.industries.find(i => i.id === id)?.zone || "Industrial").toLowerCase();
+/** A city's land, local jobs and estimated demand now: from the play run (the game for the loaded city, the mod's estimate
+ *  for closed ones) when one is going, else the day-0 estimate of the map. */
+function cityEstimateNow(id) {
+  const w = play?.world;
+  const state = !w ? null : play.clock?.loaded === id ? w.game?.running : w.mod?.estimates?.[id];
+  const people = state?.people ? Object.values(state.people) : [];
+  if (people.length) {
+    const built = { extraction: 0, industrial: 0, commercial: 0, office: 0 }, zoned = {};
+    for (const ind of Object.values(state.industries || {})) built[zoneOfIndustry(ind.industryId)] += ind.companies;
+    for (const [z] of ZONES) zoned[z] = state.zoned?.[z] ?? null;
+    return {
+      source: `day ${play.clock.day}, ${play.clock.loaded === id ? "the stand-in game (loaded city)" : "the mod's estimate (closed city)"}`,
+      demand: state.demand, zoned, built, homes: state.housing, zonedHomes: state.zonedHomes,
+      shopJobs: people.reduce((t, g) => t + (g.shopJobs || 0), 0), serviceJobs: people.reduce((t, g) => t + (g.serviceJobs || 0), 0),
+    };
+  }
+  const e = analysis?.estimates?.[id];
+  return e ? { source: "day 0, from the map", ...e } : null;
+}
+function renderCityEstimate() {
+  const el = $("cityEstimate");
+  if (!el || selected?.kind !== "city") return;
+  const e = cityEstimateNow(selected.id);
+  if (!e?.demand) { el.innerHTML = ""; return; }
+  const bar = (label, v) => {
+    const w = Math.min(100, Math.abs(v)) / 2, colour = v >= 0 ? "#3ecf8e" : "#ff6b6b";
+    return `<div class="set-row" title="${esc(label)}: ${fmt(v, 0)} (estimate)"><span>${esc(label)}</span>
+      <svg viewBox="0 0 100 10" width="100%" height="10" preserveAspectRatio="none"><rect x="0" y="0" width="100" height="10" fill="#0e161f"/>
+      <line x1="50" x2="50" y1="0" y2="10" stroke="#8b9bb0"/><rect x="${v >= 0 ? 50 : 50 - w}" y="1" width="${w}" height="8" fill="${colour}"/></svg>
+      <span>${fmt(v, 0)}</span></div>`;
+  };
+  const d = e.demand;
+  el.innerHTML = `<h3 style="margin-top:10px">Demand per zone <span class="forecast-tag">ESTIMATE</span></h3>
+    <div class="small muted">${esc(e.source)}. -100 to 100, like the game's bars, worked out from what drives growth here (open jobs and free homes; residents' spending against the shops; local demand for the city's goods; office demand where graduates are free). The game's own bars can differ; the mod only reads them, never sets them.</div>
+    ${bar("Residential", d.residential)}${bar("Commercial", d.commercial)}${bar("Industrial", d.industrial)}${bar("Office", d.office)}
+    <table style="margin-top:6px"><tr><th>Land</th><th>Zoned</th><th>Built</th></tr>
+      <tr><td>Homes (people)</td><td>${num(e.zonedHomes)}</td><td>${num(e.homes)}</td></tr>
+      ${ZONES.map(([z, label]) => `<tr><td>${esc(label)}</td><td>${e.zoned?.[z] == null ? "–" : fmt(e.zoned[z], 1)}</td><td>${fmt(e.built?.[z] ?? 0, 1)}</td></tr>`).join("")}
+    </table>
+    <div class="small muted">Built land is companies (edit them under each good). Local jobs: ${num(e.serviceJobs)} in city services (they stay with the homes), ${num(e.shopJobs)} in shops (they follow residents' spending).</div>`;
+}
 const linkLoad = id => analysis?.links?.[id] || null;
 const worldLoad = id => analysis?.worldConnections?.[id] || null;
 const maxMultiplier = () => model?.settings?.congestion?.maxMultiplier || 4;
@@ -296,6 +349,10 @@ function migrate(m) {
         for (const [f, d] of Object.entries(v)) if (!(f in m.settings[k])) m.settings[k][f] = d;
     // Goods saved before step 9c have no stage, per-person use or export price: they keep behaving as before.
     for (const g of m.settings.goods || []) { if (!("stage" in g)) g.stage = null; if (!("householdUsePerPerson" in g)) g.householdUsePerPerson = 0; if (!("exportPrice" in g)) g.exportPrice = null; }
+    // Step 9d: goods may be weightless (office services) or local (the shops' services); industries have a zone. Maps saved
+    // before keep behaving as before: no shops unless their settings have them, every industry industrial.
+    for (const g of m.settings.goods || []) { if (!("weightless" in g)) g.weightless = false; if (!("local" in g)) g.local = false; if (!("retailShare" in g)) g.retailShare = 0; }
+    for (const i of m.settings.industries || []) if (!("zone" in i)) i.zone = "Industrial";
     return m;
   }
   const settings = JSON.parse(JSON.stringify(defaults));
@@ -666,6 +723,9 @@ function renderEditor() {
       <label class="field"><span>Population</span><input type="number" min="0" step="100" data-f="population" value="${c.population ?? ""}" placeholder="default (${num(defaultPopulation())})"></label>
       <label class="field"><span>Homes (people)</span><input type="number" min="0" step="100" data-f="homes" value="${c.homes ?? ""}" placeholder="default"></label>
       <label class="field"><span>Zoned for homes (people)</span><input type="number" min="0" step="100" data-f="zonedHomes" value="${c.zonedHomes ?? ""}" placeholder="default"></label>
+      <div class="small muted" style="margin-top:6px">Land zoned for companies, in company slots (empty = what is built x ${fmt(model.settings.economy.initialSpaceRatio, 1)}; extractors x ${fmt(model.settings.economy.initialExtractionLandRatio ?? 1, 1)}):</div>
+      ${ZONES.map(([z, label]) => `<label class="field"><span>${label}</span><input type="number" min="0" step="1" data-zone="${z}" value="${c.zoned?.[z] ?? ""}" placeholder="default"></label>`).join("")}
+      <div id="cityEstimate"></div>
       <div class="stale-run" id="cityWarn">${esc(cityWarning(c))}</div>
       <label class="check"><input type="checkbox" data-f="hasWorld" ${c.worldGatewayKm != null ? "checked" : ""}> Connected to the world market</label>
       ${c.worldGatewayKm != null ? `<label class="field"><span>Distance to the world (km)</span><input type="number" min="0" data-f="worldKm" value="${c.worldGatewayKm}"></label>
@@ -687,6 +747,14 @@ function renderEditor() {
 }
 
 $("editor").addEventListener("input", e => {
+  if (e.target.dataset.zone && selected?.kind === "city") {
+    const c = city(selected.id);
+    c.zoned ||= { extraction: null, industrial: null, commercial: null, office: null };
+    c.zoned[e.target.dataset.zone] = numOrNull(e.target.value);
+    if (Object.values(c.zoned).every(v => v == null)) c.zoned = null;
+    changed();
+    return;
+  }
   const f = e.target.dataset.f; if (!f || !selected) return;
   if (selected.kind === "city") {
     const c = city(selected.id);
@@ -738,6 +806,8 @@ function renderResults() {
   const errs = analysis?.errors || [];
   $("errors").style.display = errs.length ? "block" : "none";
   $("errors").innerHTML = errs.length ? `<b>Fix these first:</b><br>${errs.map(esc).join("<br>")}` : "";
+
+  renderCityEstimate();
 
   // traffic on the selected link (the link editor is only redrawn when the selection changes)
   const lt = $("linkTraffic");
@@ -843,7 +913,12 @@ const BLOCKS = {
 const FIELD_LABELS = {
   id: "Id", name: "Name", producerPrice: "Producer price", worldPrice: "World price", modes: "Can travel by",
   priceSensitivity: "Household price sensitivity (0 = none)", good: "Makes", capacityPerCompany: "Capacity per company, per day",
-  stage: "Stage (people buy finished goods only)", householdUsePerPerson: "Household use per person per day (finished goods)",
+  stage: "Stage (people buy finished goods and services only)", householdUsePerPerson: "Household use per person per day (finished goods, services)",
+  weightless: "Weightless: no freight, no traffic, any mode (office services)", local: "Local: sold only where it is made, never traded (shops)",
+  retailShare: "Shops' work selling finished goods, share of their value (shops' services only)",
+  zone: "Zone its companies need", initialShopUtilisation: "Shops a city gets at the start: this busy",
+  initialExtractionLandRatio: "Land for extractors at the start, as a multiple of them (1 = no free lots)",
+  serviceJobsPerHome: "City service jobs per home (homes in people); they stay when people leave",
   exportPrice: "What the world pays for exports (empty = producer price)", importVolumeThreshold: "Imports a day before the game's import price rises",
   jobsPerUnit: "Jobs per unit made, by people group", inputsPerUnit: "Goods used up per unit made",
   defaultPopulation: "Population in a city with no figures", mode: "Mode", fixedCost: "Fixed cost per link", costPerKm: "Cost per km",
@@ -852,11 +927,11 @@ const FIELD_LABELS = {
   maxStepFraction: "Largest move per period (share of producer price)",
   supplyElasticity: "How strongly output follows the selling price", adjustment: "Share of the gap closed each period",
   maxOutputStep: "Largest output change per period (share of capacity)", businessShareOfUse: "Share of use that is businesses (the rest is households)",
-  entryPremium: "Selling this far above the producer price attracts companies", entryUtilisation: "…if companies are at least this busy",
+  entryPremium: "(no effect since step 9d: companies open for demand, not a selling premium)", entryUtilisation: "Demand is positive when companies are asked for more than this share of capacity",
   companyGrowth: "Most new companies per period (share)", exitUtilisation: "Companies close when less busy than this",
-  companyShrink: "Most closures per period (share)", initialSpaceRatio: "Industrial buildings, as a multiple of the companies",
+  companyShrink: "Most closures per period (share)", initialSpaceRatio: "Zoned land at the start (each zone), as a multiple of the companies",
   initialEmploymentRate: "Share employed at the start", initialHousingRatio: "Homes at the start, per person",
-  minLocalJobShare: "Local jobs (shops, services) per person, at least", zonedHousingRatio: "Land zoned for homes at the start, per home",
+  minLocalJobShare: "Local jobs (city services, shops, others) per person, at least", zonedHousingRatio: "Land zoned for homes at the start, per home",
   housingGrowth: "Most new homes per period (share of homes)", freeHousingTarget: "Homes are built while fewer than this share are free",
   housingDemandUnemployment: "…and unemployment is below this", maxDepartureShare: "Most of a group that leaves a city per period",
   migrationMinGap: "People move only for an unemployment gap above this",
@@ -885,10 +960,10 @@ function uniqueId(prefix, list) {
 }
 
 const TEMPLATES = {
-  goods: () => ({ id: uniqueId("good", model.settings.goods), name: "New good", producerPrice: 100, worldPrice: 130, exportPrice: null, modes: ["Road", "Rail", "Ship"], priceSensitivity: 0.8, stage: null, householdUsePerPerson: 0 }),
+  goods: () => ({ id: uniqueId("good", model.settings.goods), name: "New good", producerPrice: 100, worldPrice: 130, exportPrice: null, modes: ["Road", "Rail", "Ship"], priceSensitivity: 0.8, stage: null, householdUsePerPerson: 0, weightless: false, local: false, retailShare: 0 }),
   industries: () => ({
     id: uniqueId("industry", model.settings.industries), name: "New industry", good: good ?? model.settings.goods[0]?.id ?? "",
-    capacityPerCompany: 300, jobsPerUnit: Object.fromEntries(model.settings.peopleGroups.map(g => [g.id, 0.5])), inputsPerUnit: {},
+    capacityPerCompany: 300, jobsPerUnit: Object.fromEntries(model.settings.peopleGroups.map(g => [g.id, 0.5])), inputsPerUnit: {}, zone: "Industrial",
   }),
   peopleGroups: () => ({ id: uniqueId("group", model.settings.peopleGroups), name: "New group", defaultPopulation: 1000 }),
   modeCosts: () => ({ mode: ALL_MODES.find(m => !model.settings.modeCosts.some(c => c.mode === m)) || "Road", fixedCost: 0, costPerKm: 0.1, capacityPerDay: 1000 }),
@@ -939,8 +1014,11 @@ function settingsFields(obj, path) {
     const p = `${path}.${k}`;
     const label = `<span>${esc(humanize(k))}</span>`;
     if (k === "stage") {
-      const stages = [["", "Not set (old split of use)"], ["Raw", "Raw"], ["Part", "Part"], ["Finished", "Finished"]];
+      const stages = [["", "Not set (old split of use)"], ["Raw", "Raw"], ["Part", "Part"], ["Finished", "Finished"], ["Service", "Service"]];
       h += `<label class="set-row">${label}<select data-path="${p}" data-nullable="1">${stages.map(([v2, t]) => `<option value="${v2}" ${(v ?? "") === v2 ? "selected" : ""}>${t}</option>`).join("")}</select><span></span></label>`;
+    } else if (k === "zone") {
+      const zones = ["Extraction", "Industrial", "Commercial", "Office"];
+      h += `<label class="set-row">${label}<select data-path="${p}">${zones.map(z => `<option ${z === v ? "selected" : ""}>${z}</option>`).join("")}</select><span></span></label>`;
     } else if (k === "exportPrice") {
       h += `<label class="set-row">${label}<input type="number" step="any" data-path="${p}" data-nullable="1" value="${v ?? ""}" placeholder="producer price"><span></span></label>`;
     } else if (typeof v === "boolean") {
@@ -1047,7 +1125,12 @@ const SERIES = ["#4fd1c5", "#f0a03c", "#ff7ab8", "#3fa7f5", "#b07cff", "#ffe08a"
 const METRICS = {
   buy: ["buyApplied", 2], buyTarget: ["buyTarget", 2], sell: ["sellApplied", 2], regionBuy: ["regionBuy", 2], regionSell: ["regionSell", 2], output: ["output", 0], use: ["use", 0],
   capacity: ["capacity", 0], companies: ["companies", 1], population: ["population", 0], homes: ["homes", 0], zonedHomes: ["zonedHomes", 0], unemployment: ["unemployment", 1], commutersIn: ["commutersIn", 0],
+  shopJobs: ["shopJobs", 0], serviceJobs: ["serviceJobs", 0],
+  demandResidential: ["demandResidential", 0], demandCommercial: ["demandCommercial", 0], demandIndustrial: ["demandIndustrial", 0], demandOffice: ["demandOffice", 0],
 };
+/** Figures of a whole city (the same on each of its goods): charted for every city, whatever good is shown. */
+const CITY_METRICS = new Set(["population", "homes", "zonedHomes", "unemployment", "commutersIn", "shopJobs", "serviceJobs",
+  "demandResidential", "demandCommercial", "demandIndustrial", "demandOffice"]);
 let play = null;              // { world, clock, days, events, modelJson }
 let playErrors = [];
 let playBusy = false;
@@ -1091,6 +1174,7 @@ async function playAct(action, extra = {}) {
   finally { playBusy = false; }
   renderPlay();
   renderMap();   // city labels show the population now
+  renderCityEstimate();
 }
 
 function describeChange(c) {
@@ -1099,7 +1183,8 @@ function describeChange(c) {
   if (c.cityId && c.capacityPercent) parts.push(`${playCityName(c.cityId)} capacity ${c.capacityPercent > 0 ? "+" : ""}${c.capacityPercent}%`);
   if (c.cityId && c.usePercent) parts.push(`${playCityName(c.cityId)} use ${c.usePercent > 0 ? "+" : ""}${c.usePercent}%`);
   if (c.cityId && c.homesPercent) parts.push(`${playCityName(c.cityId)} zoned homes ${c.homesPercent > 0 ? "+" : ""}${c.homesPercent}%`);
-  if (c.cityId && c.industryPercent) parts.push(`${playCityName(c.cityId)} zoned industry ${c.industryPercent > 0 ? "+" : ""}${c.industryPercent}%`);
+  for (const [k, name] of [["industryPercent", "industrial land"], ["commercialPercent", "commercial land"], ["officePercent", "office land"], ["extractionPercent", "land for extractors"]])
+    if (c.cityId && c[k]) parts.push(`${playCityName(c.cityId)} zoned ${name} ${c[k] > 0 ? "+" : ""}${c[k]}%`);
   return parts.join(", ") || "nothing";
 }
 
@@ -1113,6 +1198,8 @@ $("playChange").addEventListener("click", () => playAct("change", { change: {
   good, worldPricePercent: Number($("shockWorld").value) || 0, cityId: $("shockCity").value || null,
   capacityPercent: Number($("shockCapacity").value) || 0, usePercent: Number($("shockUse").value) || 0,
   homesPercent: Number($("shockHomes").value) || 0, industryPercent: Number($("shockIndustry").value) || 0,
+  commercialPercent: Number($("shockCommercial").value) || 0, officePercent: Number($("shockOffice").value) || 0,
+  extractionPercent: Number($("shockExtraction").value) || 0,
 } }));
 $("simMetric").addEventListener("change", renderPlayChart);
 $("playCity").addEventListener("change", renderPlayPreview);
@@ -1162,10 +1249,17 @@ function renderPlayChart() {
   const [field, digits] = METRICS[metric];
   const ids = playCities().map(c => c.cityId);
   const series = {};      // city -> [{ day, v, loaded }]
-  for (const d of play.days)
-    for (const c of d.cities)
-      if (c.good === good && c[field] != null && !(["output", "capacity", "companies"].includes(metric) && c[field] === 0))
+  const perCity = CITY_METRICS.has(metric);
+  for (const d of play.days) {
+    const seen = new Set();
+    for (const c of d.cities) {
+      if (perCity ? seen.has(c.cityId) : c.good !== good) continue;
+      if (c[field] != null && !(["output", "capacity", "companies"].includes(metric) && c[field] === 0)) {
+        seen.add(c.cityId);
         (series[c.cityId] ||= []).push({ day: d.day, v: c[field], loaded: c.loaded });
+      }
+    }
+  }
   const shown = ids.filter(id => series[id]?.length);
   if (!shown.length) {
     el.innerHTML = `<p class="small muted">No city has this figure for ${esc(gName())}.</p>`; return;

@@ -14,7 +14,8 @@ namespace Regions.Mod
         public double Companies { get; set; }
         /// <summary>Most one company here makes per day.</summary>
         public double CapacityPerCompany { get; set; }
-        /// <summary>Most companies this city's industrial buildings can hold. 0 = no room for new ones.</summary>
+        /// <summary>Before step 9d: room for this industry's companies. Read only from older files, as the city's zoned land
+        /// of the industry's zone (CityModel.ZonedLand) when that is not set; not used otherwise.</summary>
         public double Space { get; set; }
         /// <summary>Output when selling at the producer price (the supply curve's anchor).</summary>
         public double BaseOutput { get; set; }
@@ -39,10 +40,13 @@ namespace Regions.Mod
         /// <summary>HouseholdBaseUse at the start.</summary>
         public double InitialHouseholdUse { get; set; }
         public double HouseholdUse { get; set; }
+        /// <summary>Shops' services only (step 9d): the shops' work of selling the city's households their finished goods,
+        /// by value (the good's RetailShare). Follows the households' use of those goods.</summary>
+        public double RetailUse { get; set; }
         /// <summary>The price households faced at the start: their use is measured against it.</summary>
         public double? ReferencePrice { get; set; }
 
-        public double Total => BusinessUse + ChainUse + HouseholdUse;
+        public double Total => BusinessUse + ChainUse + HouseholdUse + RetailUse;
     }
 
     /// <summary>One input of an industry: how much of it goes into one unit made, at what price.</summary>
@@ -59,7 +63,9 @@ namespace Regions.Mod
     /// elasticities around reference prices, with a lag and caps (settings: Economy, and each good's PriceSensitivity).
     /// Industries follow their margin: selling price minus the cost of their inputs, against the same at normal prices,
     /// so a dearer input cuts output down the chain. Output never exceeds capacity, nor what the city can sell when it
-    /// has no way to export, nor the share of capacity the city's workers can staff (StaffedShare).
+    /// has no way to export, nor the share of capacity the city's workers can staff (StaffedShare). Shops (commercial
+    /// industries, step 9d) sell what the city's residents spend with them: their output follows the city's use of their
+    /// good (services, and the retail of the finished goods households buy), not a margin.
     /// SIMULATOR ONLY: in a real loaded city, CS2's own households and companies react, and the engine must never add a
     /// second reaction on top (the engine's demand stays fixed).
     /// </summary>
@@ -85,6 +91,7 @@ namespace Regions.Mod
                 var wanted = use.HouseholdBaseUse * Math.Pow(Math.Max(ratio, 1e-9), -(good?.PriceSensitivity ?? 0));
                 use.HouseholdUse += r.Adjustment * (wanted - use.HouseholdUse);
             }
+            UpdateRetailUse(city, settings);
 
             double ProducerPrice(string good) => settings.Goods.FirstOrDefault(g => g.Id == good)?.ProducerPrice ?? 0;
             foreach (var ind in city.Industries.Values)
@@ -93,14 +100,24 @@ namespace Regions.Mod
                 if (capacity <= 0) { ind.Output = 0; continue; }
                 var basePrice = ProducerPrice(ind.Good);
                 var inputs = settings.Industries.FirstOrDefault(i => i.Id == ind.IndustryId)?.InputsPerUnit ?? new Dictionary<string, double>();
-                // Like households, an industry reacts to changes from where it started, not to its starting position: it
-                // makes what it reported, and a rise in what its inputs cost per unit acts like the same fall in its selling
-                // price. (A plant that has always imported its inputs at a high price is not treated as failing on day one.)
-                var inputCost = InputCosts(city, settings, ind.IndustryId, buy, sell).Sum(c => c.Cost);
-                ind.ReferenceInputCost ??= inputCost;
-                var ratio = ((sell(ind.Good) ?? basePrice) - (inputCost - ind.ReferenceInputCost.Value)) / Math.Max(basePrice, 1e-9);
-                var wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(ratio, 1e-9), r.SupplyElasticity));
-                if (sellable?.Invoke(ind.Good) is double most) wanted = Math.Min(wanted, Math.Max(0, most));
+                double wanted;
+                if (CityModel.ZoneOf(settings, ind.IndustryId) == ZoneType.Commercial)
+                {
+                    // Shops (step 9d) sell what the city's residents spend with them: their output follows its use of the
+                    // shops' good (services and the retail of finished goods), not a margin.
+                    wanted = Math.Min(capacity, city.Use(ind.Good));
+                }
+                else
+                {
+                    // Like households, an industry reacts to changes from where it started, not to its starting position: it
+                    // makes what it reported, and a rise in what its inputs cost per unit acts like the same fall in its selling
+                    // price. (A plant that has always imported its inputs at a high price is not treated as failing on day one.)
+                    var inputCost = InputCosts(city, settings, ind.IndustryId, buy, sell).Sum(c => c.Cost);
+                    ind.ReferenceInputCost ??= inputCost;
+                    var ratio = ((sell(ind.Good) ?? basePrice) - (inputCost - ind.ReferenceInputCost.Value)) / Math.Max(basePrice, 1e-9);
+                    wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(ratio, 1e-9), r.SupplyElasticity));
+                    if (sellable?.Invoke(ind.Good) is double most) wanted = Math.Min(wanted, Math.Max(0, most));
+                }
                 // A factory needs workers: understaffed, it makes at most its staffed share of capacity.
                 wanted = Math.Min(wanted, capacity * StaffedShare(city, settings, ind));
                 // An input no offer can bring in is limited to what the city makes of it itself.
@@ -146,7 +163,8 @@ namespace Regions.Mod
         /// <summary>
         /// Share of an industry's capacity its city can staff: the lowest, over the groups it employs (JobsPerUnit above
         /// 0), of workers available (the group's people plus those commuting in, last period) over workers wanted (the
-        /// group's local jobs plus every industry's jobs at full capacity), at most 1. 1 when people are not simulated.
+        /// group's other local jobs and city services plus every industry's jobs at full capacity, offices included, and
+        /// the shops' jobs at what they sell), at most 1. 1 when people are not simulated.
         /// Uses only the city's state, so it is deterministic and never depends on today's output.
         /// </summary>
         public static double StaffedShare(CityModel city, ModelParameters settings, IndustryState industry)
@@ -158,8 +176,10 @@ namespace Regions.Mod
             foreach (var kv in definition.JobsPerUnit.Where(kv => kv.Value > 0).OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
                 if (!city.People.TryGetValue(kv.Key, out var g)) continue;   // a group the city does not simulate
-                var wanted = g.LocalJobsPerPerson * g.Population
-                    + city.Industries.Values.Sum(i => i.Capacity * PeopleDynamics.JobsPerUnit(settings, i.IndustryId, kv.Key));
+                // Shops staff what they sell (their output follows sales), the others their whole capacity.
+                var wanted = g.LocalJobsPerPerson * g.Population + PeopleDynamics.ServiceJobs(city, settings, kv.Key)
+                    + city.Industries.Values.Sum(i => (CityModel.ZoneOf(settings, i.IndustryId) == ZoneType.Commercial ? i.Output : i.Capacity)
+                                                      * PeopleDynamics.JobsPerUnit(settings, i.IndustryId, kv.Key));
                 if (wanted > 0) share = Math.Min(share, (g.Population + g.CommutersIn) / wanted);
             }
             return Math.Max(0, share);
@@ -181,17 +201,42 @@ namespace Regions.Mod
         public static void SetUpHouseholdUse(CityModel city, ModelParameters settings)
         {
             var population = city.TotalPopulation();
+            // Finished goods first: the shops' services (second pass) include the retail of them.
+            for (var pass = 0; pass < 2; pass++)
+            {
+                if (pass == 1) UpdateRetailUse(city, settings);
+                foreach (var use in city.Uses.Values)
+                {
+                    var good = settings.Goods.FirstOrDefault(g => g.Id == use.Good);
+                    if (good?.Stage == null || (good.Stage == GoodStage.Service) != (pass == 1)) continue;
+                    var rest = use.BusinessUse + use.HouseholdBaseUse + use.RetailUse;
+                    double households;
+                    if (good.Stage == GoodStage.Raw || good.Stage == GoodStage.Part) households = 0;
+                    else if (city.People.Count > 0) households = population * good.HouseholdUsePerPerson;
+                    else continue;
+                    use.BusinessUse = Math.Max(0, rest - households - use.RetailUse);
+                    use.HouseholdBaseUse = use.InitialHouseholdUse = use.HouseholdUse = households;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The shops' work of selling finished goods (step 9d), for each good with a RetailShare: the value of the city's
+        /// households' use of finished goods at their producer prices x RetailShare, in units of that good (at its
+        /// producer price). Only the work counts: the goods themselves are the households' use of them, not counted again.
+        /// </summary>
+        public static void UpdateRetailUse(CityModel city, ModelParameters settings)
+        {
             foreach (var use in city.Uses.Values)
             {
                 var good = settings.Goods.FirstOrDefault(g => g.Id == use.Good);
-                if (good?.Stage == null) continue;
-                var rest = use.BusinessUse + use.HouseholdBaseUse;
-                double households;
-                if (good.Stage != GoodStage.Finished) households = 0;
-                else if (city.People.Count > 0) households = population * good.HouseholdUsePerPerson;
-                else continue;
-                use.BusinessUse = Math.Max(0, rest - households);
-                use.HouseholdBaseUse = use.InitialHouseholdUse = use.HouseholdUse = households;
+                if (good == null || !(good.RetailShare > 0) || !(good.ProducerPrice > 0)) { use.RetailUse = 0; continue; }
+                var value = city.Uses.Values.Sum(u =>
+                {
+                    var f = settings.Goods.FirstOrDefault(g => g.Id == u.Good);
+                    return f?.Stage == GoodStage.Finished ? u.HouseholdUse * f.ProducerPrice : 0;
+                });
+                use.RetailUse = value * good.RetailShare / good.ProducerPrice;
             }
         }
 

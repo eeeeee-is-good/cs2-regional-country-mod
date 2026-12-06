@@ -58,6 +58,24 @@ public sealed class ProductionCost
     public double InputCost => Inputs.Sum(i => i.Cost);
 }
 
+/// <summary>One city as the mod would estimate it on day 0 (step 9d): its people, zoned and built land per zone, local
+/// jobs and its ESTIMATED demand per zone.</summary>
+public sealed class CityEstimate
+{
+    public double Population { get; set; }
+    public double Homes { get; set; }
+    public double ZonedHomes { get; set; }
+    /// <summary>Zoned land per zone, in company slots, with the defaults filled in.</summary>
+    public ZoneFigures Zoned { get; set; } = new();
+    /// <summary>Built land per zone: the companies of each zone's industries (shops included).</summary>
+    public ZoneFigures Built { get; set; } = new();
+    /// <summary>An estimate, -100 to 100 (PeopleDynamics.Demand), never the game's.</summary>
+    public ZoneDemand Demand { get; set; } = new();
+    public double ShopJobs { get; set; }
+    public double ServiceJobs { get; set; }
+    public double Unemployment { get; set; }
+}
+
 public sealed class Analysis
 {
     /// <summary>Invalid input. When not empty, nothing else is filled in.</summary>
@@ -69,6 +87,8 @@ public sealed class Analysis
     /// <summary>How busy each link (by link id) and world connection (by city id) is, all goods together.</summary>
     public Dictionary<string, LinkLoad> Links { get; set; } = new();
     public Dictionary<string, GatewayLoad> WorldConnections { get; set; } = new();
+    /// <summary>By city id: the city as the mod would estimate it on day 0 (people, land, demand).</summary>
+    public Dictionary<string, CityEstimate> Estimates { get; set; } = new();
     public string EngineVersion { get; set; } = LandedCostEngine.EngineVersion;
 }
 
@@ -136,6 +156,7 @@ public static class Playground
                 city.Resource(good, f.Output, f.InputUse, f.Capacity, f.Companies);
             var snapshot = city.Capture();
             AddPeople(snapshot, c, model.Settings);
+            if (c.Zoned != null) snapshot.ZonedLand = c.Zoned.Copy();
             snapshots.Add(snapshot);
         }
 
@@ -188,7 +209,9 @@ public static class Playground
         {
             foreach (var good in c.Goods.Keys.Where(g => model.Settings.Goods.All(x => x.Id != g)))
                 problems.Add($"cities[{c.Id}]: reports '{good}', which is not in the goods list");
-            foreach (var (name, v) in new[] { ("population", c.Population), ("homes", c.Homes), ("zonedHomes", c.ZonedHomes) })
+            foreach (var (name, v) in new[] { ("population", c.Population), ("homes", c.Homes), ("zonedHomes", c.ZonedHomes),
+                                              ("zoned.extraction", c.Zoned?.Extraction), ("zoned.industrial", c.Zoned?.Industrial),
+                                              ("zoned.commercial", c.Zoned?.Commercial), ("zoned.office", c.Zoned?.Office) })
                 if (v is double x && !(x >= 0 && double.IsFinite(x))) problems.Add($"cities[{c.Id}].{name} must be a number >= 0, got {x}");
         }
         return problems;
@@ -230,7 +253,8 @@ public static class Playground
                     case "change":
                         if (request.Change == null) throw new ArgumentException("no change given");
                         foreach (var pct in new[] { request.Change.WorldPricePercent, request.Change.CapacityPercent, request.Change.UsePercent,
-                                                    request.Change.HomesPercent, request.Change.IndustryPercent })
+                                                    request.Change.HomesPercent, request.Change.IndustryPercent, request.Change.ExtractionPercent,
+                                                    request.Change.CommercialPercent, request.Change.OfficePercent })
                             if (!double.IsFinite(pct) || pct < -100 || pct > 1000) throw new ArgumentException("changes must be between -100% and +1000%");
                         session.Apply(request.Change);
                         break;
@@ -289,6 +313,7 @@ public static class Playground
                 }
                 // What each industry here pays for its inputs per unit made, input by input.
                 var cityModel = CityModel.FromSnapshot(snapshot, model.Settings);
+                result.Estimates[c.Id] = Estimate(snapshot, model.Settings, (g) => traffic.SalesOf(c.Id, g));
                 foreach (var ind in cityModel.Industries.Values.Where(i => i.Capacity > 0 && goods.ContainsKey(i.Good)))
                     goods[ind.Good].Production.Add(new ProductionCost
                     {
@@ -316,11 +341,31 @@ public static class Playground
         {
             result.Errors.AddRange(ex.Problems);
             result.Cities.Clear();
+            result.Estimates.Clear();
             result.Markets.Clear();
             result.Links.Clear();
             result.WorldConnections.Clear();
         }
         return result;
+    }
+
+    /// <summary>A city as the mod would estimate it on day 0, with its demand per zone (an estimate).</summary>
+    public static CityEstimate Estimate(CitySnapshot snapshot, ModelParameters settings, Func<string, double>? regionalSales = null)
+    {
+        var city = ModRuntime.Estimate(snapshot, settings);
+        var estimate = new CityEstimate
+        {
+            Population = city.TotalPopulation(), Homes = city.Housing, ZonedHomes = city.ZonedHomes,
+            Demand = PeopleDynamics.Demand(city, settings, regionalSales),
+            ShopJobs = city.People.Values.Sum(g => g.ShopJobs), ServiceJobs = city.People.Values.Sum(g => g.ServiceJobs),
+            Unemployment = city.UnemploymentRate() * 100,
+        };
+        foreach (ZoneType z in Enum.GetValues(typeof(ZoneType)))
+        {
+            estimate.Zoned.Set(z, city.ZonedLand(z, settings));
+            estimate.Built.Set(z, city.BuiltLand(z, settings));
+        }
+        return estimate;
     }
 
     /// <summary>Converts a built-in scenario into an editable sandbox. Cities are laid out on a circle.</summary>
@@ -355,6 +400,7 @@ public static class Playground
                 city.Homes = snapshot.Housing;
                 city.ZonedHomes = snapshot.ZonedHomes;
             }
+            city.Zoned = snapshot?.ZonedLand?.Copy();
             if (snapshot != null)
                 foreach (var r in snapshot.Resources)
                     city.Goods[r.ResourceId] = new PlaygroundGood

@@ -80,7 +80,7 @@ public class FinishedGoodsTests
         var cars = city.Uses["Cars"];
         // More people at the same spending per person: use grows with them.
         foreach (var g in city.People.Values) { g.Population *= 1.2; g.Employed *= 1.2; g.Unemployed *= 1.2; }
-        PeopleDynamics.BusinessesAndSpending(city, p, _ => null);
+        PeopleDynamics.BusinessesAndSpending(city, p);
         Assert.Equal(60, cars.HouseholdBaseUse, 6);
         // Dearer cars: households cut back (price sensitivity 1).
         for (var i = 0; i < 60; i++) GoodsDynamics.Step(city, p, g => g == "Cars" ? (i == 0 ? 400 : 500) : 100, _ => null);
@@ -148,10 +148,10 @@ public class FinishedGoodsTests
         city.Industries["plastics-plant"].Output = 40; city.Industries["plastics-plant"].BaseOutput = 40;
         for (var i = 0; i < 100; i++) GoodsDynamics.Step(city, p, Buy, g => p.Goods.Single(x => x.Id == g).ProducerPrice);
         Assert.InRange(cars.Output, 0, city.Output("Plastics") + 1e-6);
-        // Its margin counts both inputs: 2 steel x 100 + 1 plastics x 80.
+        // Its margin counts both inputs: 2 steel x 100 + 1 plastics x 80 (and, since step 9d, 0.4 office services x 50).
         var costs = GoodsDynamics.InputCosts(city, p, "car-factory", Buy, g => p.Goods.Single(x => x.Id == g).ProducerPrice);
-        Assert.Equal(new[] { "Plastics", "Steel" }, costs.Select(c => c.Good));
-        Assert.Equal(280, costs.Sum(c => c.Cost), 9);
+        Assert.Equal(new[] { "OfficeServices", "Plastics", "Steel" }, costs.Select(c => c.Good));
+        Assert.Equal(280 + 20, costs.Sum(c => c.Cost), 9);
     }
 
     /// <summary>Carford's cars after 200 periods, with and without a change made on period 5.</summary>
@@ -174,7 +174,7 @@ public class FinishedGoodsTests
         // tariff on world steel makes it 208.4: 2 x 38.4 = 76.8 more per car. The car factory's margin thins, it makes
         // fewer cars, and the cities that buy from Carford bid its cars up (scarcity). Steel from inside the region pays
         // no customs, so with Ironvale's mill open the tariff changes nothing.
-        void Close(RegionSimulation s) { var m = s.Industry("ironvale", "Steel"); m.Companies = m.BaseOutput = m.Space = 0; }
+        void Close(RegionSimulation s) { var m = s.Industry("ironvale", "Steel"); m.Companies = m.BaseOutput = 0; }
         var free = Cars(Chains(), Close);
         var taxed = Cars(Chains(), s => { Close(s); s.Settings.ImportTariffs.Add(new ImportTariff { ResourceId = "Steel", AdValoremPercent = 30 }); });
         Assert.InRange(free.SteelPrice, 170, 172);            // a little congestion at the port
@@ -259,17 +259,19 @@ public class FinishedGoodsTests
         var cars = Assert.Single(a.Cities["carford"]["Cars"].Production);
         Assert.Equal("Car factory", cars.IndustryName);
         Assert.Equal(400, cars.SellsFor);
-        Assert.Equal(new[] { "Plastics", "Steel" }, cars.Inputs.Select(i => i.Good));
+        // Since step 9d cars also use a little office services, which Carford makes itself (its own price, 50).
+        Assert.Equal(new[] { "OfficeServices", "Plastics", "Steel" }, cars.Inputs.Select(i => i.Good));
         var engine = new LandedCostEngine();
         var state = Playground.Playground.ToState(model);
         double Landed(string good) { var q = engine.Quote(state, new QuoteRequest { DestCityId = "carford", ResourceId = good }); return q.Offers[q.SelectedOfferIndex!.Value].LandedPrice!.Value; }
-        Assert.Equal(2, cars.Inputs[1].PerUnit);
-        Assert.Equal(Landed("Steel"), cars.Inputs[1].Price, 9);
-        Assert.Equal(Landed("Plastics"), cars.Inputs[0].Price, 9);
-        Assert.Equal(2 * Landed("Steel") + Landed("Plastics"), cars.InputCost, 9);
+        Assert.Equal(2, cars.Inputs[2].PerUnit);
+        Assert.Equal(Landed("Steel"), cars.Inputs[2].Price, 9);
+        Assert.Equal(Landed("Plastics"), cars.Inputs[1].Price, 9);
+        Assert.Equal(50, cars.Inputs[0].Price, 9);
+        Assert.Equal(2 * Landed("Steel") + Landed("Plastics") + 0.4 * 50, cars.InputCost, 9);
         // Ironvale makes its own ore: the steel mill's ore costs Ironvale's own price.
         var mill = Assert.Single(a.Cities["ironvale"]["Steel"].Production);
-        Assert.Equal(20, Assert.Single(mill.Inputs).Price, 9);
+        Assert.Equal(20, mill.Inputs.Single(i => i.Good == "Ore").Price, 9);
         Assert.Empty(a.Cities["carford"]["Food"].Production);
     }
 
@@ -281,13 +283,14 @@ public class FinishedGoodsTests
         Playground.ProductionCost Cars() { var a = Playground.Playground.Analyze(model); Assert.Empty(a.Errors); return a.Cities["carford"]["Cars"].Production.Single(); }
         var calm = Cars();
         _out.WriteLine($"calm: {string.Join(", ", calm.Inputs.Select(i => $"{i.Good} {i.PerUnit} x {i.Price:F2} = {i.Cost:F2}"))}; inputs {calm.InputCost:F2} vs {calm.SellsFor}");
-        Assert.Equal(90.19, calm.Inputs[0].Price, 2);       // plastics from Petrolia: 80 + 10 freight, a little congestion
-        Assert.Equal(125.67, calm.Inputs[1].Price, 2);      // steel from Ironvale
-        Assert.Equal(341.54, calm.InputCost, 2);
+        // (Since step 9d a car also uses 0.4 office services, made in Carford at 50: 20 more.)
+        Assert.Equal(90.19, calm.Inputs[1].Price, 2);       // plastics from Petrolia: 80 + 10 freight, a little congestion
+        Assert.Equal(125.67, calm.Inputs[2].Price, 2);      // steel from Ironvale
+        Assert.Equal(361.54, calm.InputCost, 2);
         model.Links.Single(l => l.Id == "pc-road").CapacityPerDay = 100;
         var jammed = Cars();
         _out.WriteLine($"jammed: {string.Join(", ", jammed.Inputs.Select(i => $"{i.Good} {i.PerUnit} x {i.Price:F2} = {i.Cost:F2}"))}; inputs {jammed.InputCost:F2} vs {jammed.SellsFor}");
-        Assert.Equal(120, jammed.Inputs[0].Price, 2);       // freight on the jammed road at its ceiling: 10 x 4
-        Assert.Equal(371.34, jammed.InputCost, 2);
+        Assert.Equal(120, jammed.Inputs[1].Price, 2);       // freight on the jammed road at its ceiling: 10 x 4
+        Assert.Equal(391.34, jammed.InputCost, 2);
     }
 }

@@ -52,6 +52,9 @@ public class SupplyChainTests
             {
                 var mine = sim.Industry("ironvale", "Ore");
                 mine.Companies *= 0.3; mine.BaseOutput *= 0.3;
+                // Since step 9d an extractor reopens whenever a lot is free (as in CS2): the lost mines' lots are
+                // dezoned too, so the shock lasts.
+                sim.City("ironvale").Zoned.Extraction = mine.Companies;
                 sim.Settings.Goods.Single(g => g.Id == "Ore").WorldPrice *= 3;
             }
             sim.Run(60);
@@ -79,7 +82,7 @@ public class SupplyChainTests
             var sim = Sim("corridor", s => s.Manifest.Parameters.Economy.ExitUtilisation = 0.7, people: true);
             sim.Run(5);
             var before = sim.City("ironvale").Output("Steel");
-            var steel = sim.Settings.Goods.Single();
+            var steel = sim.Settings.Goods.Single(g => g.Id == "Steel");
             steel.WorldPrice *= 0.6;
             steel.ExportPrice = exportPrice;
             Assert.Equal(exportPrice ?? 100, new LandedCostEngine().WorldExportPrice(sim.Scenario.ToState(), "ironvale", "Steel")!.Value, 9);
@@ -101,14 +104,14 @@ public class SupplyChainTests
         // Corridor with no steel buyer but Ironvale itself (Carford imports from the world, 76.8 + 12 = 88.8 beats
         // Ironvale's 138): of its 1000 a day, its city uses 700 at 100 and 300 are exported at 40.
         var s = Scenarios.Build("corridor");
-        var steel = s.Manifest.Parameters.Goods.Single();
+        var steel = s.Manifest.Parameters.Goods.Single(g => g.Id == "Steel");
         steel.WorldPrice = 76.8; steel.ExportPrice = 40;
         var signals = SignalPlanner.Step(null, s.ToState(), new LandedCostEngine());
-        Assert.Equal((700 * 100 + 300 * 40) / 1000.0, signals.Signals.Single(x => x.CityId == "ironvale").Sell.Target!.Value, 9);
+        Assert.Equal((700 * 100 + 300 * 40) / 1000.0, signals.Signals.Single(x => x.CityId == "ironvale" && x.ResourceId == "Steel").Sell.Target!.Value, 9);
         // Lonepeak cannot reach any world connection: it cannot export, so its target is its usual price (and it is capped
         // at what it can sell instead).
         Assert.Null(new LandedCostEngine().WorldExportPrice(s.ToState(), "lonepeak", "Steel"));
-        Assert.Equal(100, signals.Signals.Single(x => x.CityId == "lonepeak").Sell.Target!.Value, 9);
+        Assert.Equal(100, signals.Signals.Single(x => x.CityId == "lonepeak" && x.ResourceId == "Steel").Sell.Target!.Value, 9);
     }
 
     [Fact]

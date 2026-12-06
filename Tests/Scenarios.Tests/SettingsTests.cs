@@ -27,7 +27,7 @@ public class SettingsTests
         {
             var sim = Corridor(p => p.Prices.MaxStepFraction = step);
             sim.Run(3);
-            sim.Settings.Goods.Single().WorldPrice = 300;   // a world price shock: Carford's target jumps
+            sim.Settings.Goods.Single(g => g.Id == "Steel").WorldPrice = 300;   // a world price shock: Carford's target jumps
             sim.Run(1);
             return sim.History[^1].Of("carford").BuyApplied!.Value - sim.History[^2].Of("carford").BuyApplied!.Value;
         }
@@ -40,9 +40,9 @@ public class SettingsTests
     {
         double UseAfterShock(double sensitivity)
         {
-            var sim = Corridor(p => p.Goods.Single().PriceSensitivity = sensitivity);
+            var sim = Corridor(p => p.Goods.Single(g => g.Id == "Steel").PriceSensitivity = sensitivity);
             sim.Run(3);
-            sim.Settings.Goods.Single().WorldPrice = 300;
+            sim.Settings.Goods.Single(g => g.Id == "Steel").WorldPrice = 300;
             sim.Run(40);
             return sim.City("carford").Use("Steel");
         }
@@ -80,7 +80,7 @@ public class SettingsTests
         var sim = Corridor(p =>
         {
             p.PeopleGroups.Add(new PeopleGroup { Id = "apprentice", Name = "Apprentices", DefaultPopulation = 500 });
-            p.Industries.Single().JobsPerUnit["apprentice"] = 0.3;
+            p.Industries.Single(i => i.Id == "steel-mill").JobsPerUnit["apprentice"] = 0.3;
         }, people: true);
         Assert.All(sim.Cities.Values, c => Assert.Equal(4, c.People.Count));
         Assert.Equal(6500, sim.City("midway").TotalPopulation(), 9);
@@ -110,8 +110,8 @@ public class SettingsTests
         var model = Playground.Playground.FromScenario(Scenarios.Build("G03"));
         model.Settings.Economy.Adjustment = 2;
         model.Settings.People.MigrationRate = double.NaN;
-        model.Settings.Industries.Single().Good = "Gold";
-        model.Settings.Industries.Single().JobsPerUnit["robots"] = 1;
+        model.Settings.Industries.Single(i => i.Id == "steel-mill").Good = "Gold";
+        model.Settings.Industries.Single(i => i.Id == "steel-mill").JobsPerUnit["robots"] = 1;
         model.Cities[0].Goods["Wood"] = new PlaygroundGood { Output = 1, InputUse = 1 };
         var problems = Playground.Playground.Analyze(model).Errors;
         Assert.Contains(problems, p => p.Contains("economy.adjustment"));
@@ -142,7 +142,7 @@ public class SettingsTests
     public void Editing_a_sandbox_example_never_changes_the_built_in_scenario()
     {
         var model = Playground.Playground.FromScenario(Scenarios.Build("G03"));
-        model.Settings.Goods.Single().WorldPrice = 999;
-        Assert.Equal(128, Scenarios.Build("G03").Manifest.Parameters.Goods.Single().WorldPrice);
+        model.Settings.Goods.Single(g => g.Id == "Steel").WorldPrice = 999;
+        Assert.Equal(128, Scenarios.Build("G03").Manifest.Parameters.Goods.Single(g => g.Id == "Steel").WorldPrice);
     }
 }

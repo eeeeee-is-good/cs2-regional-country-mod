@@ -39,9 +39,24 @@ namespace Regions.Simulator
         /// <summary>Zoning: land zoned for homes changes by this much. Homes are then built as demand allows; built homes
         /// are never demolished.</summary>
         public double HomesPercent { get; set; }
-        /// <summary>Zoning: zoned industrial space (room for companies) of all the city's industries changes by this much.
-        /// Companies then open into it where selling pays and idle workers can staff them.</summary>
+        /// <summary>Zoning: land zoned for industry (industrial zone, in company slots) changes by this much. Companies then
+        /// open into it where there is local demand for their goods and idle workers can staff them. (Before step 9d it
+        /// changed the room of all the city's industries.)</summary>
         public double IndustryPercent { get; set; }
+        /// <summary>Zoning: land for extractors (farms, mines, oil wells). They open whenever a lot is free and they are busy.</summary>
+        public double ExtractionPercent { get; set; }
+        /// <summary>Zoning: commercial land, for shops. They open where residents spend more than the shops can serve.</summary>
+        public double CommercialPercent { get; set; }
+        /// <summary>Zoning: office land. Offices open where their good is in demand and graduates are free.</summary>
+        public double OfficePercent { get; set; }
+
+        public double ZonePercent(ZoneType zone) => zone switch
+        {
+            ZoneType.Extraction => ExtractionPercent,
+            ZoneType.Commercial => CommercialPercent,
+            ZoneType.Office => OfficePercent,
+            _ => IndustryPercent,
+        };
     }
 
     /// <summary>One city and good on one played day.</summary>
@@ -71,6 +86,15 @@ namespace Regions.Simulator
         public double? ZonedHomes { get; set; }
         public double? Unemployment { get; set; }
         public double? CommutersIn { get; set; }
+        /// <summary>ESTIMATED demand per zone, -100 to 100 (step 9d): the stand-in's own for the loaded city (as the game's
+        /// bars, V-38), the mod's estimate for closed cities. The same on every good of a city.</summary>
+        public double? DemandResidential { get; set; }
+        public double? DemandCommercial { get; set; }
+        public double? DemandIndustrial { get; set; }
+        public double? DemandOffice { get; set; }
+        /// <summary>Shops' jobs and city service jobs, all groups.</summary>
+        public double? ShopJobs { get; set; }
+        public double? ServiceJobs { get; set; }
     }
 
     public sealed class DayRecord
@@ -197,17 +221,27 @@ namespace Regions.Simulator
             var capacity = 1 + change.CapacityPercent / 100;   // a fire or new plants: companies, their buildings and output
             foreach (var ind in city.Industries.Values.Where(i => i.Good == change.Good))
             {
-                ind.Companies *= capacity; ind.Space *= capacity; ind.BaseOutput *= capacity;
+                // New plants come with their own zoned lots; burnt-down ones leave their lots zoned and free.
+                var zone = CityModel.ZoneOf(region.Parameters, ind.IndustryId);
+                var land = city.ZonedLand(zone, region.Parameters);
+                city.Zoned.Set(zone, land + Math.Max(0, ind.Companies * (capacity - 1)));
+                ind.Companies *= capacity; ind.BaseOutput *= capacity;
             }
             var use = 1 + change.UsePercent / 100;             // a recession or a boom in what the city uses
             if (city.Uses.TryGetValue(change.Good, out var u))
             {
                 u.BusinessUse *= use; u.HouseholdBaseUse *= use; u.InitialHouseholdUse *= use;
             }
-            // The player zones land: homes and companies come later, as demand allows.
+            // The player zones land: homes and companies come later, as demand allows. Zoning less never demolishes what is
+            // built: it only leaves no free land.
             city.ZonedHomes = Math.Max(0, Math.Max(city.ZonedHomes, city.Housing) * (1 + change.HomesPercent / 100));
-            foreach (var ind in city.Industries.Values)
-                ind.Space = Math.Max(0, Math.Max(ind.Space, ind.Companies) * (1 + change.IndustryPercent / 100));
+            foreach (ZoneType zone in Enum.GetValues(typeof(ZoneType)))
+            {
+                var pct = change.ZonePercent(zone);
+                if (pct == 0) continue;
+                var land = Math.Max(city.ZonedLand(zone, region.Parameters), city.BuiltLand(zone, region.Parameters));
+                city.Zoned.Set(zone, Math.Max(0, land * (1 + pct / 100)));
+            }
             if (!loaded) Storage.WriteEstimate(city);
         }
 
@@ -245,6 +279,12 @@ namespace Regions.Simulator
                         ZonedHomes = people ? city.ZonedHomes : (double?)null,
                         Unemployment = people ? city.UnemploymentRate() * 100 : (double?)null,
                         CommutersIn = people ? city.CommutersIn : (double?)null,
+                        DemandResidential = people ? city.Demand.Residential : (double?)null,
+                        DemandCommercial = people ? city.Demand.Commercial : (double?)null,
+                        DemandIndustrial = people ? city.Demand.Industrial : (double?)null,
+                        DemandOffice = people ? city.Demand.Office : (double?)null,
+                        ShopJobs = people ? city.People.Values.Sum(g => g.ShopJobs) : (double?)null,
+                        ServiceJobs = people ? city.People.Values.Sum(g => g.ServiceJobs) : (double?)null,
                     });
                 }
             return record;

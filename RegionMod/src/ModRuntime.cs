@@ -162,7 +162,7 @@ namespace Regions.Mod
             if (published.TryGetValue(game.CityId, out var own))
                 snapshots.Add(WithIdentity(live, own.Seq, clock.Day));
             snapshots.AddRange(closed.Where(c => published.ContainsKey(c.CityId))
-                .Select(c => c.ToSnapshot(published[c.CityId], published[c.CityId].Seq, clock.Day)));
+                .Select(c => c.ToSnapshot(published[c.CityId], published[c.CityId].Seq, clock.Day, settings)));
 
             var state = new RegionState(region, snapshots, clock.CommuterLoads);
             var signals = SignalPlanner.Step(Storage.ReadSignals(), state, _engine);
@@ -188,7 +188,9 @@ namespace Regions.Mod
                 GoodsDynamics.Step(city, settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied,
                                    g => Sellable(_engine, state, city, g));
             var commuters = new SortedDictionary<string, double>(StringComparer.Ordinal);
-            PeopleDynamics.Step(closed, region, (c, g) => Signal(c, g)?.Sell.Applied, commuters);
+            // Office demand counts what the region's cities buy from a city (step 9d): the traffic of the day's prices.
+            var traffic = _engine.Traffic(state);
+            PeopleDynamics.Step(closed, region, (c, g) => traffic.SalesOf(c, g), commuters);
 
             CommuteAndOffer(next, game, live, region, byId, commuters);
             next.CommuterLoads = new SortedDictionary<string, double>(
@@ -325,12 +327,10 @@ namespace Regions.Mod
                     {
                         if (!closed[city].People.TryGetValue(g.GroupId, out var group)) continue;
                         var n = Math.Min(group.Population, taken * offer / offered);
-                        var before = group.Population;
                         group.Population -= n;
                         group.Unemployed = Math.Max(0, group.Unemployed - n);
                         closed[city].InternalDepartures += n;
-                        // As between closed cities: the movers were unemployed and leave their local jobs behind.
-                        PeopleDynamics.KeepLocalJobs(group, before, region.Parameters.People);
+                        // As between closed cities: the movers were unemployed; the city services of their homes stay.
                     }
                     clock.PeopleFromAbroad += change - taken;
                 }
@@ -447,6 +447,7 @@ namespace Regions.Mod
         {
             Version = figures.Version, CityId = figures.CityId, Seq = seq, GameDays = day,
             Resources = figures.Resources, OutsideConnections = figures.OutsideConnections, People = figures.People, Housing = figures.Housing,
+            ZonedHomes = figures.ZonedHomes, ZonedLand = figures.ZonedLand, Demand = figures.Demand,
         };
     }
 }

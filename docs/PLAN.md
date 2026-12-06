@@ -16,7 +16,7 @@ economic model plans are in [archive/](archive/).
 | 9. Long stability runs | **Done** 2026-12-05. 30 random chain regions, each played for a year in random order with random changes, stay sane (finite prices within 20x the base, output within capacity, companies x0.68-1.28, region population x0.90-1.00); with one city loaded for 400 days, price swings never grow (congested regions keep a small, steady jitter); long runs are deterministic. Fixes: margins measured against the input cost at the start (a dear input shrinks output only by how much dearer it got), slower company growth (2%) and closing (1%). 1,568 tests pass. |
 | 9b. Population | **Done** 2026-12-05. Every city has local jobs (shops and services) that follow its people (at least 40% per person when its jobs are not reported), so a one-industry town no longer empties out: people who leave for lack of work leave their local jobs behind, and the decline stops (the user's steel town: 6000 -> about 3550 people, then holds; it used to fall to a few hundred). Homes are built where jobs are open and few homes are free, at most 0.3% a period, and only on land zoned for homes (default 1.2x the homes; a closed city never zones by itself). Departures from a closed city are capped at 1% of a group a period, moves into the loaded city included; people move between cities only for an unemployment gap above 1 point, and movers leave their local jobs behind (up to one job per person), so a neighbour of a growing city loses a few percent, not half (tested: a city the player never touched kept 97% while a zoned neighbour grew 61%). A factory needs workers: output is capped at capacity x the share its city can staff (people plus commuters in, against local jobs plus every industry's jobs at full capacity), so a small town cannot run more factories than its people can staff. Changes: zone homes and industrial space (%). Sandbox: population, homes and zoned land per city, population on the map, a warning when an industry needs far more workers than the city has, homes in the chart. 1,612 tests pass. |
 | 9c. Finished goods and longer chains | **Done** 2026-12-05. Goods have a stage (raw, part, finished; not set = as before). People buy finished goods only: population x use per person (a setting per good), then following spending and price; raw goods and parts are factories' inputs plus other business use. "chains" example: grain -> food, ore -> steel, oil -> plastics, cars from steel and plastics, five cities with people, balanced on day 0. The world always buys exports, at the good's fixed export price (default its producer price, no freight off, as CS2 1.7.0f1 does); only a city with no route to a port makes just what the region buys. The game's export price is fixed, so the mod's export-price effect only reports; its import effect moves the game's import price toward the region's, within maxPriceChange and never below the good's fixed price (V-17); the game's own import price rises with a city's imports, in the stand-in too. Cost passes down the chain (tested: a steel tariff, a jammed plastics road: fewer, dearer cars); the sandbox shows each input's cost per unit made. Fixed a cycle: a factory using all of an input its city makes saw its input price jump between its own and the import price; now it pays a mix. 20 random regions with three-step chains and people pass the long runs; swings do not grow up a chain. 1,668 tests pass. |
-| 9d. Commercial, office and demand | Not started |
+| 9d. Commercial, office and demand | **Done** 2026-12-06 (simulator only: in the game the mod only reads zoned land and demand, V-37 and V-38, and never writes the demand bars). Every industry has a zone (extraction, industrial, commercial, office) and a city has zoned land per zone; companies open only into free land of their own zone, where that zone's demand is positive: industry for **local** demand only (as CS2; a neighbour's shortage or a dear export no longer grows it), shops for residents' spending, offices where office services are wanted and graduates are free, extractors whenever a lot is free. Local jobs are city services (0.3 per home; they stay when people leave, replacing the 9b ratchet), shops that sell a local "services" good and follow spending with a lag, and other local businesses. Office services are weightless: no freight, no traffic, tariffs apply, traded with the world. Each city has an estimated demand figure per zone (R, C, I, O, -100 to 100) in the day records and its snapshot; the sandbox shows them as bars, zoned against built land, and zoning per zone in "Make a change". "chains" has shops everywhere and offices in Carford and Ironvale, balanced on day 0 with demand at 0. 1,690 tests pass. |
 | 9e. Visiting | Not started |
 | 9f. Testing pass | Not started |
 | 10. Find the game hooks | **Done** 2026-12-05 (code reading; runtime checks are in steps 11-13). The game had updated to **1.7.0f1**; every row was re-read there ([GAME_HOOKS.md](GAME_HOOKS.md)). Found without Harmony: import prices per good through the connections' `TradeCost.m_BuyCost` (V-17, only upward from the fixed price), immigration limit by pausing `HouseholdSpawnSystem` (V-33), companies and households leaving through the game's own `MovingAway` (V-34, V-35), raised demand by writing the per-good company demand (V-21, fills empty buildings), commuters readable per gate and addable at a gate (V-24); zoned land, demand per zone, tourists and use per good can be read (V-37 to V-42). **Not found: a city-local export price (V-36 false)**, so export prices are information only. Contradicts the simulator: prices are fixed and global, imports get dearer the more a city imports, the world buys every export at the fixed price with no freight off, industry grows only for local demand. |
@@ -97,9 +97,10 @@ fixed in the code.
      unemployment is high.
    - The loaded city can only take in as many people as the region has to spare.
    - Workers commute over short links. This adds traffic and congestion, and that is why it is kept.
-   - Every city has local jobs (shops and services) that follow its people, besides its industries' jobs. Homes are
-     built where jobs are open, only on land the player zoned; companies open only into zoned industrial space, and a
-     factory makes only as much as the city's workers can staff.
+   - Every city has local jobs besides its industries' jobs: city services (per home; they stay when people leave),
+     shops that follow what residents spend, and other local businesses. Homes are built where jobs are open, only on
+     land the player zoned; companies open only into land zoned for their kind (extraction, industrial, commercial,
+     office) where that zone's demand is positive, and a factory makes only as much as the city's workers can staff.
 7. **Closed cities.** Simulated roughly with the same groups: industries, companies, people, jobs.
 8. **Catch-up when a city loads.** The mod changes the city toward what was simulated while it was closed:
    - **companies leave** an industry that shrank (their buildings stay standing and empty; buildings are never
@@ -201,7 +202,31 @@ information only, see 9c).*
      the next.
    - Optional: buyers keep their supplier unless another is cheaper by a set margin, only if the swing tests show
      buyers flipping.
-9d. **Commercial, office and demand.** Not started.
+9d. **Commercial, office and demand.** **Done** 2026-12-06. What was built (decisions in brackets):
+   - Zones: an industry's `zone` (default industrial; farms, mines, oil wells: extraction); a city's zoned land per
+     zone in company slots (not reported: companies x 1.5, extractors x 1 because CS2 fills free extractor lots); old
+     files' per-industry space becomes the zone's land. Zoning per zone in "Make a change"; zoning less never demolishes.
+   - Growth follows demand: industrial for local demand only (the city's own use against its capacity, as CS2's
+     IndustrialDemandSystem; the 9b/9c growth on a selling premium is gone), shops for residents' spending, offices for
+     demand where graduates are free (their demand also counts what the region buys from them: nothing has to travel),
+     extractors whenever a lot is free and they are busy. Companies still need idle workers of each group they employ
+     (shops excepted: they hire as people arrive); closures on idle capacity as before. A city does not start an
+     industry it does not have.
+   - Local jobs: city services, 0.3 jobs per home (they stay when people leave, because the homes do), shops (0.09 jobs
+     per unit sold) and other local businesses that make up the employment rate at the start. This replaces the 9b
+     ratchet: a city whose industry dies holds at its city services (the 9b steel town: 6000 -> about 3,000, was 3,550).
+   - Shops sell one local good, "Services" (meals, lodging, entertainment; 1 per person a day, plus a quarter of the value
+     of the finished goods people buy as the shops' retail work; never traded). The goods themselves stay the
+     households' use, so nothing is counted twice. A city with people that reports no shops gets shops sized to that.
+   - Office services: one grouped good, weightless (no freight, no congestion, any mode, nothing on a link or world
+     connection; tariffs apply; traded with the world at its fixed price), made by offices (mostly graduates), used by
+     every factory a little and by households (0.01 per person). Buyers of a weightless good are spread over the
+     sellers they reach by their spare.
+   - Demand per zone (residential, commercial, industrial, office), -100 to 100, for every city (stand-in and
+     estimates): in the day records and the city snapshot, labelled as an estimate. Sandbox: zoned land per zone per
+     city, zoned against built, demand bars in the city panel, demand and shop/service jobs in the chart.
+   - Tests: zones, shops, offices, demand, weightless and local goods; random staged regions now have shops and offices.
+     Original notes:
    - Every industry belongs to a zone: extraction, industrial, commercial or office, and grows only into land zoned
      for its type (zoned land per zone type per city, editable; the sandbox shows zoned against built for homes,
      commercial, industrial and office).

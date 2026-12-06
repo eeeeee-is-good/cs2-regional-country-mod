@@ -29,8 +29,13 @@ namespace Regions.Mod
                 NonNegative($"goods[{g.Id}].priceSensitivity", g.PriceSensitivity);
                 NonNegative($"goods[{g.Id}].householdUsePerPerson", g.HouseholdUsePerPerson);
                 if (g.ExportPrice is double export) NonNegative($"goods[{g.Id}].exportPrice", export);
-                if (g.HouseholdUsePerPerson > 0 && g.Stage != GoodStage.Finished)
-                    p.Add($"goods[{g.Id}].householdUsePerPerson: people buy finished goods only; set its stage to Finished or the use to 0");
+                if (g.HouseholdUsePerPerson > 0 && g.Stage != GoodStage.Finished && g.Stage != GoodStage.Service)
+                    p.Add($"goods[{g.Id}].householdUsePerPerson: people buy finished goods and services only; set its stage to Finished or Service, or the use to 0");
+                NonNegative($"goods[{g.Id}].retailShare", g.RetailShare);
+                if (g.RetailShare > 0 && g.Stage != GoodStage.Service)
+                    p.Add($"goods[{g.Id}].retailShare: only a service sold in shops counts the retail of goods; set its stage to Service or the share to 0");
+                if (g.Local && g.Weightless)
+                    p.Add($"goods[{g.Id}]: a good cannot be both local (never traded) and weightless (traded with no freight)");
             }
 
             var groups = new HashSet<string>(StringComparer.Ordinal);
@@ -69,11 +74,15 @@ namespace Regions.Mod
             Share("economy.exitUtilisation", e.ExitUtilisation);
             Share("economy.companyShrink", e.CompanyShrink);
             NonNegative("economy.initialSpaceRatio", e.InitialSpaceRatio);
+            NonNegative("economy.initialExtractionLandRatio", e.InitialExtractionLandRatio);
             NonNegative("economy.salesHeadroom", e.SalesHeadroom);
+            if (!(e.InitialShopUtilisation > 0 && e.InitialShopUtilisation <= 1))
+                p.Add($"economy.initialShopUtilisation must be above 0 and at most 1, got {e.InitialShopUtilisation}");
 
             var r = s.People;
             Share("people.initialEmploymentRate", r.InitialEmploymentRate);
             Share("people.minLocalJobShare", r.MinLocalJobShare);
+            Share("people.serviceJobsPerHome", r.ServiceJobsPerHome);
             NonNegative("people.initialHousingRatio", r.InitialHousingRatio);
             NonNegative("people.zonedHousingRatio", r.ZonedHousingRatio);
             Share("people.housingGrowth", r.HousingGrowth);

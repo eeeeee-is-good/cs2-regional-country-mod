@@ -40,6 +40,60 @@ namespace Regions.Contracts
         /// <summary>Homes the player has zoned for, built or not, counted in people. Homes are only built up to this.
         /// null = not reported (then Housing x PeopleRule.ZonedHousingRatio).</summary>
         public double? ZonedHomes { get; set; }
+
+        /// <summary>Land zoned for companies, built or not, per zone, in company slots (V-37). Companies only open into the
+        /// free part. null (or a null zone) = not reported (then its companies x Economy.InitialSpaceRatio).</summary>
+        public ZoneFigures? ZonedLand { get; set; }
+
+        /// <summary>Demand per zone, -100 to 100: the game's own (V-38, read only) or, in a published estimate, the mod's
+        /// ESTIMATE of it. Never written to the game. null = not reported.</summary>
+        public ZoneDemand? Demand { get; set; }
+    }
+
+    /// <summary>One number per kind of company land (step 9d). null = not known.</summary>
+    public sealed class ZoneFigures
+    {
+        public double? Extraction { get; set; }
+        public double? Industrial { get; set; }
+        public double? Commercial { get; set; }
+        public double? Office { get; set; }
+
+        public double? Get(ZoneType zone) => zone switch
+        {
+            ZoneType.Extraction => Extraction,
+            ZoneType.Commercial => Commercial,
+            ZoneType.Office => Office,
+            _ => Industrial,
+        };
+
+        public void Set(ZoneType zone, double? value)
+        {
+            switch (zone)
+            {
+                case ZoneType.Extraction: Extraction = value; break;
+                case ZoneType.Commercial: Commercial = value; break;
+                case ZoneType.Office: Office = value; break;
+                default: Industrial = value; break;
+            }
+        }
+
+        public ZoneFigures Copy() => new ZoneFigures { Extraction = Extraction, Industrial = Industrial, Commercial = Commercial, Office = Office };
+    }
+
+    /// <summary>
+    /// Demand per zone, -100 (nobody wants to open here) to 100, in the shape of the game's demand bars (V-38): residential,
+    /// commercial, industrial and office. Extraction has none: in CS2 extractors spawn whenever a lot is free. In the
+    /// simulator and the mod these are ESTIMATES, worked out from what drives growth (PeopleDynamics.Demand); in the game
+    /// the mod only reads the game's own figures to compare, and never writes or fakes them.
+    /// </summary>
+    public sealed class ZoneDemand
+    {
+        public double Residential { get; set; }
+        public double Commercial { get; set; }
+        public double Industrial { get; set; }
+        public double Office { get; set; }
+
+        public ZoneDemand Copy() => new ZoneDemand { Residential = Residential, Commercial = Commercial, Industrial = Industrial, Office = Office };
     }
 
     /// <summary>One people group in one city. null = not reported.</summary>

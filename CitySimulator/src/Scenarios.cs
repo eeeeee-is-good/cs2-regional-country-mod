@@ -30,7 +30,7 @@ namespace Regions.Simulator
             new Entry("G04", "Import tariff of 10% on steel: world steel rises from 140 to 152.80, so Ironvale's 400 km road offer (142) wins. Domestic offers pay no customs.", G04),
             new Entry("G10", "Edge cases: zero and huge distances, a mode with no cost, one-way links and a cycle. No NaN, no infinite loop.", G10),
             new Entry("corridor", "Steel from Ironvale reaches Carford through the transit city Midway (rail then road). Lonepeak is cut off.", Corridor),
-            new Entry("chains", "Supply chains, raw to part to finished: Greenfield grows grain and Millbrook makes food; Ironvale mines ore and makes steel; Petrolia pumps oil and makes plastics; Carford, the port, makes cars from steel and plastics. Everyone buys food and cars.", Chains),
+            new Entry("chains", "Supply chains, raw to part to finished: Greenfield grows grain and Millbrook makes food; Ironvale mines ore and makes steel; Petrolia pumps oil and makes plastics; Carford, the port, makes cars from steel and plastics. Everyone buys food and cars. Every city has shops and city services; Carford and Ironvale have offices, whose office services every factory and household uses a little (weightless: no freight, no traffic).", Chains),
         };
 
         private static string Desc(string name) => All.First(e => e.Name == name).Description;
@@ -108,6 +108,10 @@ namespace Regions.Simulator
         /// each good is made exactly as fast as the region uses it, every factory can be staffed, and prices are the
         /// producer prices (plus freight for buyers); nothing is exported until something changes. The world market is
         /// 400 km by road from Carford (42 freight), so imports are dear and exports fetch less than the region pays.
+        /// Step 9d: every city gets shops sized to its residents' spending and city services per home (defaults); Carford
+        /// (7 offices) and Ironvale (3) make office services, 745.5 a day, exactly what the region uses: households 0.01
+        /// per person and the factories' inputs (cars 0.4, steel and plastics 0.05, food 0.02 per unit). The offices work
+        /// at under 80% of their capacity, so office demand starts at 0, and they can be staffed.
         /// </summary>
         private static RegionScenario Chains()
         {
@@ -136,12 +140,16 @@ namespace Regions.Simulator
                 foreach (var g in goods) c.Resource(g.Good, g.Output, g.Use, g.Capacity, g.Companies);
                 return c;
             }
+            const string office = RegionDefaults.OfficeServices;
             return s.Publish(
-                City("carford", 20000, ("Cars", 270, 100, 300, 6), ("Steel", 0, 580, null, 0), ("Plastics", 0, 270, null, 0), ("Food", 0, 1000, null, 0)),
-                City("greenfield", 8000, ("Grain", 2700, 0, 2800, 7), ("Food", 0, 400, null, 0), ("Cars", 0, 40, null, 0)),
-                City("ironvale", 10000, ("Ore", 1200, 1200, 1400, 3), ("Steel", 600, 20, 700, 3), ("Food", 0, 500, null, 0), ("Cars", 0, 50, null, 0)),
-                City("millbrook", 10000, ("Food", 2700, 500, 3000, 10), ("Grain", 0, 2700, null, 0), ("Cars", 0, 50, null, 0)),
-                City("petrolia", 6000, ("Oil", 405, 405, 480, 1), ("Plastics", 270, 0, 300, 1), ("Food", 0, 300, null, 0), ("Cars", 0, 30, null, 0)));
+                City("carford", 20000, ("Cars", 270, 100, 300, 6), ("Steel", 0, 580, null, 0), ("Plastics", 0, 270, null, 0), ("Food", 0, 1000, null, 0),
+                     (office, 545, 308, 700, 7)),
+                City("greenfield", 8000, ("Grain", 2700, 0, 2800, 7), ("Food", 0, 400, null, 0), ("Cars", 0, 40, null, 0), (office, 0, 80, null, 0)),
+                City("ironvale", 10000, ("Ore", 1200, 1200, 1400, 3), ("Steel", 600, 20, 700, 3), ("Food", 0, 500, null, 0), ("Cars", 0, 50, null, 0),
+                     (office, 200.5, 130, 260, 3)),
+                City("millbrook", 10000, ("Food", 2700, 500, 3000, 10), ("Grain", 0, 2700, null, 0), ("Cars", 0, 50, null, 0), (office, 0, 154, null, 0)),
+                City("petrolia", 6000, ("Oil", 405, 405, 480, 1), ("Plastics", 270, 0, 300, 1), ("Food", 0, 300, null, 0), ("Cars", 0, 30, null, 0),
+                     (office, 0, 73.5, null, 0)));
         }
 
         private static RegionScenario Corridor()

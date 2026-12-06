@@ -33,6 +33,10 @@ public sealed class PlaygroundCity
     public double? Homes { get; set; }
     /// <summary>Land zoned for homes, in people: homes are only built up to this; null = homes x people.zonedHousingRatio.</summary>
     public double? ZonedHomes { get; set; }
+    /// <summary>Land zoned for companies per zone (extraction, industrial, commercial, office), in company slots, built or
+    /// not (step 9d). A null zone = its companies x economy.initialSpaceRatio (initialExtractionLandRatio for extractors).
+    /// What is built on it is the companies of that zone's industries.</summary>
+    public ZoneFigures? Zoned { get; set; }
 }
 
 /// <summary>Per game day. null means unknown, never zero.</summary>

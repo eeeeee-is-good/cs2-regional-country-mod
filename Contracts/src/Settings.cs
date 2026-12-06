@@ -23,9 +23,23 @@ namespace Regions.Contracts
         /// parts have no household use: what a city uses of them is its factories' inputs plus other business use (for
         /// example construction).</summary>
         public GoodStage? Stage { get; set; }
-        /// <summary>A finished good's use per person per day by households, at the price and spending they had at the
-        /// start; it then follows spending per person and price, as household use does. Finished goods only; 0 = none.</summary>
+        /// <summary>A finished good's or a service's use per person per day by households, at the price and spending they
+        /// had at the start; it then follows spending per person and price, as household use does. Finished goods and
+        /// services only; 0 = none.</summary>
         public double HouseholdUsePerPerson { get; set; }
+        /// <summary>Nothing physical moves (step 9d: office services; CS2 1.7.0f1 V-41: weightless goods have no stock, no
+        /// truck and no path). Traded between cities and with the world with no freight and no congestion, in any mode
+        /// (Modes is ignored), and it adds nothing to a link or world connection. Tariffs still apply.</summary>
+        public bool Weightless { get; set; }
+        /// <summary>Sold only in the city that makes it: never traded between cities or with the world (step 9d: the shops'
+        /// services, meals, lodging and entertainment). A city without shops for it leaves that spending unserved, which
+        /// shows as commercial demand.</summary>
+        public bool Local { get; set; }
+        /// <summary>Shops' services only (step 9d): the shops' work of selling finished goods to the city's households, as a
+        /// share of their value at the producer price, counts as households' use of this good (by value at its own producer
+        /// price). So shop sales follow what residents spend on goods and services. The goods themselves are the
+        /// households' use of them (bought by the city), not counted again. 0 = none.</summary>
+        public double RetailShare { get; set; }
     }
 
     /// <summary>A kind of business that makes one good. Cities have a number of companies of each industry.</summary>
@@ -41,6 +55,11 @@ namespace Regions.Contracts
         public Dictionary<string, double> JobsPerUnit { get; set; } = new Dictionary<string, double>();
         /// <summary>Other goods used up per unit made, by good id (a supply chain). Empty = no inputs.</summary>
         public Dictionary<string, double> InputsPerUnit { get; set; } = new Dictionary<string, double>();
+        /// <summary>The zoned land its companies need (step 9d); it grows only into free land of this zone. Extraction:
+        /// opens whenever a lot is free and its companies are busy (CS2: extractors spawn whenever a lot is free).
+        /// Industrial: grows for local demand for its good. Commercial (shops): sells to the city's households, grows with
+        /// their spending. Office: grows for demand for its good where graduates are free. Not set = industrial.</summary>
+        public ZoneType Zone { get; set; } = ZoneType.Industrial;
     }
 
     /// <summary>A group of people with the same kind of jobs (for example by education).</summary>
@@ -71,18 +90,30 @@ namespace Regions.Contracts
         /// <summary>Share of a city's reported use of a good that is used by its businesses (follows production, not price).
         /// The rest is households, who react to price.</summary>
         public double BusinessShareOfUse { get; set; } = 0.5;
-        /// <summary>Selling above the producer price by more than this share attracts new companies...</summary>
+        /// <summary>Not used since step 9d: companies no longer open on a selling-price premium (in CS2 industry grows for
+        /// local demand only). Kept so region files that have it still load.</summary>
         public double EntryPremium { get; set; } = 0.02;
-        /// <summary>...but only when existing companies are this busy (output / capacity).</summary>
+        /// <summary>Demand for a zone's companies (step 9d) is positive when they are asked for more than this share of
+        /// their capacity (local use, or sales for shops), +100 at full capacity; an extractor opens only when its
+        /// companies are this busy (output / capacity).</summary>
         public double EntryUtilisation { get; set; } = 0.8;
         /// <summary>Most new companies per period, as a share of the existing ones.</summary>
         public double CompanyGrowth { get; set; } = 0.02;
-        /// <summary>Below this utilisation, companies close.</summary>
+        /// <summary>Below this utilisation, companies close; demand is negative when they are asked for less than this
+        /// share of their capacity (-100 at nothing).</summary>
         public double ExitUtilisation { get; set; } = 0.6;
         /// <summary>Most closures per period, as a share of the existing companies.</summary>
         public double CompanyShrink { get; set; } = 0.01;
-        /// <summary>Industrial buildings at the start, as a multiple of the companies they hold. New companies need room.</summary>
+        /// <summary>Zoned land at the start, per zone (extraction, industrial, commercial, office), as a multiple of the
+        /// companies in it, when a city's zoning is not reported. New companies need free land of their own zone.</summary>
         public double InitialSpaceRatio { get; set; } = 1.5;
+        /// <summary>The same for extractors' land (farms, mines, oil wells). In CS2 extractors fill every free lot of an
+        /// industry area, so a city's extraction land at the start is what its extractors use: 1 = no free lots until the
+        /// player zones more.</summary>
+        public double InitialExtractionLandRatio { get; set; } = 1.0;
+        /// <summary>A city with people that reports no shops gets shops sized to its residents' spending, this busy (sales /
+        /// capacity). Between ExitUtilisation and EntryUtilisation, so commercial demand starts at 0.</summary>
+        public double InitialShopUtilisation { get; set; } = 0.75;
         /// <summary>A city that cannot export keeps this much spare above what it sells (0.1 = 10%), so small changes in
         /// what its neighbours buy do not leave it short.</summary>
         public double SalesHeadroom { get; set; } = 0.1;
@@ -156,12 +187,16 @@ namespace Regions.Contracts
     /// <summary>Jobs, homes, commuting and migration, per period.</summary>
     public sealed class PeopleRule
     {
-        /// <summary>Share of people employed at the start, when a city's jobs are not reported; sizes its local jobs (shops
-        /// and services: the jobs not tied to the simulated industries).</summary>
+        /// <summary>Share of people employed at the start, when a city's jobs are not reported; sizes its other local jobs
+        /// (businesses the model does not simulate), on top of its industries, shops, offices and city services.</summary>
         public double InitialEmploymentRate { get; set; } = 0.95;
-        /// <summary>Local jobs per person are at least this, when a city's jobs are not reported. A city whose industries
-        /// alone employ everyone still has shops and services, so it does not empty out when its industry shrinks.</summary>
+        /// <summary>Local jobs (city services, shops and other local businesses) per person are at least this at the start,
+        /// when a city's jobs are not reported: other local jobs make up what city services and shops do not.</summary>
         public double MinLocalJobShare { get; set; } = 0.4;
+        /// <summary>City services (step 9d: schools, hospitals, police, transit, the city's own jobs): jobs per home, homes
+        /// counted in people, split over the people groups like the city's people when it is set up. They grow as homes are built
+        /// and stay when people leave (the buildings stay), so a city whose industry dies shrinks and then holds.</summary>
+        public double ServiceJobsPerHome { get; set; } = 0.3;
         /// <summary>Homes at the start, as a share of the population, when a city's homes are not reported.</summary>
         public double InitialHousingRatio { get; set; } = 1.05;
         /// <summary>Land zoned for homes at the start, as a multiple of the homes, when a city's zoning is not reported.

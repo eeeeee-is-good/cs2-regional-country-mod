@@ -87,7 +87,7 @@ public class RegionPeopleTests
         // linked and has free homes, so they move there instead of leaving the region.
         var play = Start(s => { s.Effects.Commuters = false; s.Game.EmigrationRate = 0.2; });
         play.Load("ironvale");
-        var mill = play.Game.Running!.Industries.Values.Single();
+        var mill = play.Game.Running!.Industries.Values.Single(i => i.Good == "Steel");
         mill.Companies *= 0.3; mill.BaseOutput *= 0.3; mill.Output *= 0.3;
         var midway = play.Storage.ReadEstimate("midway")!;
         midway.Housing += 2000;
