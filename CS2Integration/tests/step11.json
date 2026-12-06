@@ -1,0 +1,141 @@
+{
+  "name": "Regions step 11: the mod reads the city and writes its figures, changing nothing",
+  "projects": [
+    "../CS2Integration.csproj"
+  ],
+  "logs": [
+    "RegionsCS2Integration.log"
+  ],
+  "shot_budget": 0,
+  "timeout_minutes": 40,
+  "commands": [
+    "loadsave Pittman Center 5",
+    "savecopy Regions step 11 retest",
+    "reloadlast",
+    "speed 3",
+    "wait 60",
+    "regions-read",
+    "regions-write",
+    "savecopy Regions step 11 retest saved",
+    "reloadlast",
+    "wait 20",
+    "regions-read"
+  ],
+  "checks": [
+    {
+      "file": "console.txt",
+      "pattern": "\\[V-02\\] PASS",
+      "min": 1
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[V-03\\] PASS",
+      "min": 1
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[V-04\\] PASS",
+      "min": 1
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[V-0[2-5]\\] FAIL",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "file": "console.txt",
+      "pattern": "CityReaderSystem created",
+      "min": 1
+    },
+    {
+      "pattern": "QA city name='[^']*' population=([0-9]+)",
+      "low": 1,
+      "min": 2
+    },
+    {
+      "pattern": "QA good \\S+ produced=([0-9]+)",
+      "min": 1
+    },
+    {
+      "pattern": "QA wrote seq=([0-9]+)",
+      "low": 1,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[write\\] save 'Regions step 11 retest saved': seq ([0-9]+)",
+      "low": 2,
+      "min": 1
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[read\\] [^\\n]*failed",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[write\\] [^\\n]*failed",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "file": "console.txt",
+      "pattern": "Regions\\.CS2Integration[^\\n]*Exception|Exception[^\\n]*Regions\\.CS2Integration",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "file": "console.txt",
+      "pattern": "population [1-9][0-9]*, education 0/0/0/0/0",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[read\\] (day|save|command)",
+      "min": 3
+    }
+  ],
+  "data": [
+    {
+      "file": "snapshot.json",
+      "path": [
+        "version"
+      ],
+      "equals": 2
+    },
+    {
+      "file": "snapshot.json",
+      "path": [
+        "seq"
+      ],
+      "low": 1
+    },
+    {
+      "file": "snapshot.json",
+      "path": [
+        "gameDays"
+      ],
+      "low": 0
+    },
+    {
+      "file": "snapshot.json",
+      "path": [
+        "people",
+        0,
+        "population"
+      ],
+      "low": 0
+    },
+    {
+      "file": "reading.json",
+      "path": [
+        "population"
+      ],
+      "low": 1
+    }
+  ]
+}
