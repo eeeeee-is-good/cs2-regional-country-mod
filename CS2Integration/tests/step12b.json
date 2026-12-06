@@ -1,0 +1,68 @@
+{
+  "name": "Regions step 12b: the cities find their region, publish, see each other, and the Region panel shows it",
+  "logs": [
+    "RegionsCS2Integration.log"
+  ],
+  "shot_budget": 2,
+  "timeout_minutes": 45,
+  "commands": [
+    "loadsave Regions 12 Pittman",
+    "wait 10",
+    "regions-view",
+    "regions-panel open",
+    "wait 3",
+    "shot region-pittman",
+    "savecopy Regions 12 Pittman saved",
+    "loadsave Regions 12 Cheltenham",
+    "wait 10",
+    "regions-view",
+    "regions-panel open",
+    "wait 3",
+    "shot region-cheltenham",
+    "regions-panel close"
+  ],
+  "checks": [
+    {
+      "pattern": "QA region id=test-12 city=\\S+ cities=2",
+      "min": 2
+    },
+    {
+      "pattern": "QA view neighbours=([0-9]+)",
+      "low": 1,
+      "high": 1,
+      "min": 2
+    },
+    {
+      "pattern": "QA neighbour \\S+ population=([0-9.]+)",
+      "low": 1,
+      "min": 2
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[write\\] save 'Regions 12 Pittman saved': published to region 'test-12'",
+      "min": 1
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[(read|write|region)\\] .*failed",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "file": "console.txt",
+      "pattern": "Regions\\.CS2Integration.*Exception|Exception.*Regions\\.CS2Integration",
+      "min": 0,
+      "max": 0
+    }
+  ],
+  "images": [
+    {
+      "file": "region-pittman.png",
+      "question": "Is a 'Region' panel open at the top left, listing a neighbour city and a table of goods with where each would come from and a price?"
+    },
+    {
+      "file": "region-cheltenham.png",
+      "question": "Is a 'Region' panel open at the top left, listing a neighbour city and a table of goods with where each would come from and a price?"
+    }
+  ]
+}

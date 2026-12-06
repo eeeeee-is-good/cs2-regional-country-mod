@@ -26,12 +26,36 @@ namespace Regions.CS2Integration
                 var r = reader?.ReadNow("command");
                 if (r == null) { fail("regions-read: no city reading (is a city loaded?)"); return null; }
                 log($"QA city name='{r.CityName}' population={r.Population} workable={r.Workable} workers={r.CityWorkers} " +
-                    $"homes={r.Homes.Sum()} free={r.FreeHomes.Sum()} goods={r.Goods.Count} tourists={r.CurrentTourists} day={r.GameDays:F2}");
+                    $"homes={r.Homes.Sum()} free={r.FreeHomes.Sum()} goods={r.Goods.Count} tourists={r.CurrentTourists} day={r.GameDays:F2} connections={r.Connections.Count} priced={r.Goods.Count(g => g.Price > 0)}");
+                foreach (var c in r.Connections) log($"QA connection {c.Key} modes={string.Join("/", c.Modes)} goods={c.Goods}");
                 log($"QA education {string.Join(" ", r.Education)} sum={r.Education.Sum()}");
                 foreach (var g in r.Goods)
                     log($"QA good {g.Resource} produced={g.Produced} used={g.UsedTotal} companies={g.UsedByCompanies} households={g.UsedByHouseholds} " +
                         $"services={g.UsedByServices} industry={g.UsedByIndustry} levelup={g.UsedByLevelUp} trade={g.ImportExport} " +
                         $"producers={g.ProducerCompanies} capacityNow={g.ProductionWithCurrentWorkers} workers={g.CurrentWorkers}/{g.MaxWorkers} shops={g.ShopCompanies}");
+                return null;
+            });
+
+            add("regions-view", "regions-view: log what the region means for the loaded city (the panel's figures)", _ =>
+            {
+                var reader = CityReaderSystem.Instance;
+                if (reader?.ReadNow("command") == null) { fail("regions-view: no city reading"); return null; }
+                var region = reader.Region;
+                var view = reader.LastView;
+                log(region == null ? "QA region none" : $"QA region id={region.Manifest.RegionId} city={region.CityId} cities={region.Manifest.Cities.Count} links={region.Manifest.Links.Count}");
+                if (view == null) return null;
+                log($"QA view neighbours={view.Neighbours.Count} goods={view.Goods.Count} fromRegion={view.Goods.Count(g => g.BestFrom != null && !g.BestFrom.StartsWith("world"))} problems={view.Problems.Count}");
+                foreach (var n in view.Neighbours) log($"QA neighbour {n.CityId} population={n.Population} seq={n.Seq} links={string.Join("/", n.Links)}");
+                foreach (var g in view.Goods.Where(g => g.Use > 0)) log($"QA goodview {g.Good} use={g.Use} from='{g.BestFrom}' price={g.BestPrice:F1} world={g.WorldPrice:F1} sellers={string.Join("/", g.Sellers)}");
+                foreach (var p in view.Problems) log($"QA problem {p}");
+                if (!string.IsNullOrEmpty(outFolder)) File.WriteAllBytes(Path.Combine(outFolder!, "view-" + view.CityId + ".json"), ReadingWriter.Bytes(view));
+                return null;
+            });
+
+            add("regions-panel", "regions-panel open|close: open or close the Region panel", args =>
+            {
+                RegionUISystem.PanelOpen = !string.Equals(args?.Trim(), "close", StringComparison.OrdinalIgnoreCase);
+                log($"QA panel open={RegionUISystem.PanelOpen}");
                 return null;
             });
 

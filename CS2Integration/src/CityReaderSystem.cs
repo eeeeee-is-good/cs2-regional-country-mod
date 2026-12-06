@@ -17,13 +17,19 @@ namespace Regions.CS2Integration
         internal static CityReaderSystem? Instance { get; private set; }
 
         internal CityReading? Last { get; private set; }
+        /// <summary>The region the loaded city is in (null = none), and what it means for the city, as last worked out.</summary>
+        internal RegionMembership? Region { get; private set; }
+        internal RegionView? LastView { get; private set; }
+        private string? _regionFor;
         private CityReading? _atSave;
         private long _lastDay = -1;
+        private Unity.Entities.EntityQuery _connections;
 
         protected override void OnCreate()
         {
             base.OnCreate();
             Instance = this;
+            _connections = GetEntityQuery(CityReader.ConnectionQuery());
             Mod.Log.Info("CityReaderSystem created (reads once a game day and on save; changes nothing)");
         }
 
@@ -50,10 +56,11 @@ namespace Regions.CS2Integration
         {
             try
             {
-                var reading = CityReader.Read(World);
+                var reading = CityReader.Read(World, _connections);
                 if (reading == null) return null;
                 Last = reading;
                 Mod.Log.Info($"[read] {why}: {Summary(reading)}");
+                UpdateRegion(reading, why);
                 return reading;
             }
             catch (Exception ex)
@@ -76,12 +83,47 @@ namespace Regions.CS2Integration
             Write(reading, $"save '{saveName}'");
         }
 
+        /// <summary>
+        /// Finds the city's region (again when the city's name changes, or a region file appears), then works out what the
+        /// region means for it with the engine and writes that to the region's views/&lt;cityId&gt;.json. Information only.
+        /// </summary>
+        private void UpdateRegion(CityReading reading, string why)
+        {
+            try
+            {
+                if (Region == null || _regionFor != reading.CityName)
+                {
+                    Region = RegionLink.Find(reading.CityName, w => Mod.Log.Warn($"[region] {w}"));
+                    _regionFor = reading.CityName;
+                    Mod.Log.Info(Region == null
+                        ? $"[region] '{reading.CityName}' is in no region (no region.json under {RegionLink.Root} lists it)"
+                        : $"[region] '{reading.CityName}' is city '{Region.CityId}' of region '{Region.Manifest.RegionId}' ({Region.Manifest.Cities.Count} cities, {Region.Manifest.Links.Count} links)");
+                }
+                if (Region == null) { LastView = null; return; }
+                var view = RegionLink.View(Region, ReadingWriter.ToSnapshot(reading, 0), reading.CityName);
+                LastView = view;
+                RegionLink.WriteView(Region, view);
+                var cheaper = view.Goods.Count(g => g.BestFrom != null && !g.BestFrom.StartsWith("world", StringComparison.Ordinal));
+                Mod.Log.Info($"[region] {why}: {view.Neighbours.Count} neighbours ({string.Join(", ", view.Neighbours.Select(n => $"{n.Name} {string.Join("/", n.Links)}"))}); " +
+                             $"{view.Goods.Count} goods, {cheaper} cheapest from a region city; problems: {(view.Problems.Count == 0 ? "none" : string.Join("; ", view.Problems))}");
+            }
+            catch (Exception ex)
+            {
+                Mod.Log.Error(ex, $"[region] {why}: failed ({ex.GetType().Name}: {ex.Message})");
+            }
+        }
+
         internal (string Path, int Seq, string Sha256)? Write(CityReading reading, string why)
         {
             try
             {
                 var result = ReadingWriter.Write(reading);
                 Mod.Log.Info($"[write] {why}: seq {result.Seq} to {result.Path}, sha256 {result.Sha256}");
+                if (Region != null)
+                {
+                    var published = RegionLink.Publish(Region, ReadingWriter.ToSnapshot(reading, 0));
+                    Mod.Log.Info($"[write] {why}: published to region '{Region.Manifest.RegionId}' as '{Region.CityId}', seq {published.Seq} ({published.Path})");
+                }
                 return result;
             }
             catch (Exception ex)

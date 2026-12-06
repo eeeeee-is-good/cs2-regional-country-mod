@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using Game.City;
 using Game.Economy;
+using Game.Prefabs;
 using Game.Simulation;
+using Regions.Contracts;
+using Unity.Collections;
 using Unity.Entities;
 
 namespace Regions.CS2Integration
@@ -33,6 +36,17 @@ namespace Regions.CS2Integration
         public int MaxWorkers;
         /// <summary>Shops selling it (V-13).</summary>
         public int ShopCompanies;
+        /// <summary>The game's fixed price (ResourceData.m_Price.x, V-10): what companies trade it at, and what the world pays
+        /// for exports (V-36, V-40).</summary>
+        public float Price;
+        /// <summary>ResourceData.m_Price.y (V-10).</summary>
+        public float PriceY;
+        /// <summary>0 = weightless (office goods, V-10, V-41).</summary>
+        public float Weight;
+        public bool Tradable;
+        public bool Produceable;
+        public bool Material;
+        public bool Leisure;
 
         public int UsedTotal => UsedByCompanies + UsedByHouseholds + UsedByServices + UsedByIndustry + UsedByLevelUp;
         public bool Any => Produced != 0 || UsedTotal != 0 || ImportExport != 0 || ProducerCompanies != 0 || ShopCompanies != 0;
@@ -65,6 +79,23 @@ namespace Regions.CS2Integration
         public int OfficeBuildingDemand;
         public int CurrentTourists;
         public List<GoodReading> Goods = new List<GoodReading>();
+        /// <summary>The city's transport outside connections (V-06, V-07), sorted by key.</summary>
+        public List<ConnectionReading> Connections = new List<ConnectionReading>();
+    }
+
+    /// <summary>One transport outside connection: highway, railway, harbour or airport (utility connections left out).</summary>
+    internal sealed class ConnectionReading
+    {
+        /// <summary>Stable within the city (V-08): its mode and its position rounded to 10 m, e.g. "road@-1520,430". Never an
+        /// entity index.</summary>
+        public string Key = "";
+        public List<TransportMode> Modes = new List<TransportMode>();
+        /// <summary>OutsideConnectionData.m_Type flags (Road 1, Train 2, Air 4, Ship 0x10).</summary>
+        public int TypeFlags;
+        public float X;
+        public float Z;
+        /// <summary>The connection trades goods (has a StorageCompany, V-06).</summary>
+        public bool Goods;
     }
 
     /// <summary>
@@ -84,11 +115,24 @@ namespace Regions.CS2Integration
     ///         IndustrialDemandSystem.industrialBuildingDemand / storageBuildingDemand / officeBuildingDemand (main-thread
     ///         copies of the last update)
     ///   V-42  Game.City.Tourism.m_CurrentTourists
+    ///   V-06  Game.Objects.OutsideConnection, PrefabRef.m_Prefab -> OutsideConnectionData.m_Type, Game.Companies.StorageCompany
+    ///   V-07  Game.Objects.ElectricityOutsideConnection / WaterPipeOutsideConnection left out
+    ///   V-08  key = mode + Game.Objects.Transform.m_Position rounded to 10 m
+    ///   V-10  Game.Prefabs.ResourceSystem.GetPrefabs()[resource] -> ResourceData (m_Price, m_Weight, m_Is* flags)
     ///         Game.City.CityConfigurationSystem.cityName (checked in the 1.7.0f1 decompile with V-13)
     /// </summary>
     internal static class CityReader
     {
-        public static CityReading? Read(World world)
+        /// <summary>The query for the city's transport outside connections (V-06, V-07), made once by the reading system.</summary>
+        public static EntityQueryDesc ConnectionQuery() => new EntityQueryDesc
+        {
+            All = new[] { ComponentType.ReadOnly<Game.Objects.OutsideConnection>(), ComponentType.ReadOnly<PrefabRef>(),
+                          ComponentType.ReadOnly<Game.Objects.Transform>() },
+            None = new[] { ComponentType.ReadOnly<Game.Objects.ElectricityOutsideConnection>(), ComponentType.ReadOnly<Game.Objects.WaterPipeOutsideConnection>(),
+                           ComponentType.ReadOnly<Game.Common.Deleted>(), ComponentType.ReadOnly<Game.Tools.Temp>() },
+        };
+
+        public static CityReading? Read(World world, EntityQuery connections)
         {
             var citySystem = world.GetExistingSystemManaged<CitySystem>();
             if (citySystem == null || citySystem.City == Entity.Null) return null;
@@ -143,7 +187,46 @@ namespace Regions.CS2Integration
             }
 
             ReadGoods(world, reading);
+            ReadConnections(world, connections, reading);
             return reading;
+        }
+
+        /// <summary>
+        /// V-06, V-07, V-08 (1.7.0f1): placed connections carry Game.Objects.OutsideConnection; the mode is the prefab's
+        /// OutsideConnectionData.m_Type (OutsideConnectionTransferType flags); goods connections also have
+        /// Game.Companies.StorageCompany; utility connections (ElectricityOutsideConnection, WaterPipeOutsideConnection)
+        /// are left out by the query. The key is the mode and Game.Objects.Transform.m_Position rounded to 10 m.
+        /// </summary>
+        private static void ReadConnections(World world, EntityQuery query, CityReading reading)
+        {
+            var em = world.EntityManager;
+            using (var entities = query.ToEntityArray(Allocator.Temp))
+            {
+                foreach (var e in entities)
+                {
+                    var prefab = em.GetComponentData<PrefabRef>(e).m_Prefab;
+                    if (prefab == Entity.Null || !em.HasComponent<OutsideConnectionData>(prefab)) continue;
+                    var type = (int)em.GetComponentData<OutsideConnectionData>(prefab).m_Type;
+                    var position = em.GetComponentData<Game.Objects.Transform>(e).m_Position;
+                    var c = new ConnectionReading
+                    {
+                        TypeFlags = type, X = position.x, Z = position.z,
+                        Goods = em.HasComponent<Game.Companies.StorageCompany>(e),
+                    };
+                    if ((type & 1) != 0) c.Modes.Add(TransportMode.Road);
+                    if ((type & 2) != 0) c.Modes.Add(TransportMode.Rail);
+                    if ((type & 0x10) != 0) c.Modes.Add(TransportMode.Ship);
+                    if ((type & 4) != 0) c.Modes.Add(TransportMode.Air);
+                    if (c.Modes.Count == 0) continue;
+                    c.Key = c.Modes[0].ToString().ToLowerInvariant() + "@" + (int)Math.Round(position.x / 10) * 10 + "," + (int)Math.Round(position.z / 10) * 10;
+                    reading.Connections.Add(c);
+                }
+            }
+            reading.Connections.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+            // Two connections of one mode within 10 m of each other would share a key: number the later ones.
+            for (var i = 1; i < reading.Connections.Count; i++)
+                if (reading.Connections[i].Key == reading.Connections[i - 1].Key || reading.Connections[i].Key.StartsWith(reading.Connections[i - 1].Key + "#"))
+                    reading.Connections[i].Key = reading.Connections[i].Key.Split('#')[0] + "#" + (i + 1);
         }
 
         private static void ReadGoods(World world, CityReading reading)
@@ -151,6 +234,24 @@ namespace Regions.CS2Integration
             var count = EconomyUtils.ResourceCount;
             var goods = new GoodReading[count];
             for (var i = 0; i < count; i++) goods[i] = new GoodReading { Resource = EconomyUtils.GetResource(i).ToString() };
+
+            // V-10: each good's prefab (ResourceSystem.GetPrefabs()[resource]) carries ResourceData: the fixed price, weight
+            // and flags. Prefab data, read on the main thread.
+            var resources = world.GetExistingSystemManaged<ResourceSystem>();
+            if (resources != null)
+            {
+                var prefabs = resources.GetPrefabs();
+                var em = world.EntityManager;
+                for (var i = 0; i < count; i++)
+                {
+                    var prefab = prefabs[EconomyUtils.GetResource(i)];
+                    if (prefab == Entity.Null || !em.HasComponent<ResourceData>(prefab)) continue;
+                    var d = em.GetComponentData<ResourceData>(prefab);
+                    goods[i].Price = d.m_Price.x; goods[i].PriceY = d.m_Price.y; goods[i].Weight = d.m_Weight;
+                    goods[i].Tradable = d.m_IsTradable; goods[i].Produceable = d.m_IsProduceable;
+                    goods[i].Material = d.m_IsMaterial; goods[i].Leisure = d.m_IsLeisure;
+                }
+            }
 
             var statistics = world.GetExistingSystemManaged<CityProductionStatisticSystem>();
             if (statistics != null)

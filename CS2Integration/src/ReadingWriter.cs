@@ -79,6 +79,11 @@ namespace Regions.CS2Integration
                     Office = r.OfficeBuildingDemand,
                 },
                 Visits = new VisitFigures { TouristsIn = r.CurrentTourists },
+                // Its transport outside connections (V-06, V-08): the region's links name them by key.
+                OutsideConnections = r.Connections.Select(c => new OutsideConnectionInfo
+                {
+                    EndpointKey = c.Key, Kind = ConnectionKind.Transport, TransportModes = c.Modes.ToList(),
+                }).OrderBy(c => c.EndpointKey, StringComparer.Ordinal).ToList(),
             };
         }
 
