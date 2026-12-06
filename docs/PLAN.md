@@ -19,7 +19,8 @@ economic model plans are in [archive/](archive/).
 | 9d. Commercial, office and demand | Not started |
 | 9e. Visiting | Not started |
 | 9f. Testing pass | Not started |
-| 10-13 | Not started |
+| 10. Find the game hooks | **Done** 2026-12-05 (code reading; runtime checks are in steps 11-13). The game had updated to **1.7.0f1**; every row was re-read there ([GAME_HOOKS.md](GAME_HOOKS.md)). Found without Harmony: import prices per good through the connections' `TradeCost.m_BuyCost` (V-17, only upward from the fixed price), immigration limit by pausing `HouseholdSpawnSystem` (V-33), companies and households leaving through the game's own `MovingAway` (V-34, V-35), raised demand by writing the per-good company demand (V-21, fills empty buildings), commuters readable per gate and addable at a gate (V-24); zoned land, demand per zone, tourists and use per good can be read (V-37 to V-42). **Not found: a city-local export price (V-36 false)**, so export prices are information only. Contradicts the simulator: prices are fixed and global, imports get dearer the more a city imports, the world buys every export at the fixed price with no freight off, industry grows only for local demand. |
+| 11-13 | Not started |
 
 ## Why
 
@@ -185,7 +186,8 @@ effects stay the existing list (import and export prices, immigration limit, com
      people x use per person (a setting per good), scaled by spending and price. Parts and raw goods are used only by
      factories, plus an optional use by other businesses (for example construction).
    - Shops are the local jobs, not a separate step.
-   - The world always buys exports at the world price minus freight (to confirm in the game in step 10).
+   - The world always buys exports at the world price minus freight. (Step 10: the game does always buy, but pays the
+     fixed global price with no freight taken off, and a city's export price cannot be set; GAME_HOOKS.md V-36, V-40.)
    - Default goods: grain -> food; ore -> steel; oil -> plastics; cars need steel and plastics (a good with two
      inputs).
    - Cost passes down the chain: dearer steel means fewer cars and dearer cars; a steel tariff shows in the car
@@ -224,7 +226,8 @@ effects stay the existing list (import and export prices, immigration limit, com
 
 ### In the game
 
-10. **Find the game hooks** by reading the game code (no game run): for each row in "Game checks", is there a safe
+10. **Find the game hooks.** **Done** 2026-12-05 on 1.7.0f1; results in [GAME_HOOKS.md](GAME_HOOKS.md), including
+    "What the game code says about the simulator's assumptions". By reading the game code (no game run): for each row in "Game checks", is there a safe
     way to do it, and how? This only reads code, so it can also be done alongside the simulator steps for an early
     warning. Also check:
     - reading zoned land that is not built on yet (homes, and industry), and zoned land per zone type;
@@ -244,21 +247,23 @@ effects stay the existing list (import and export prices, immigration limit, com
 
 ## Game checks
 
-Nothing has run in the game yet, and each effect depends on a game hook nobody has confirmed. Each hook is checked
-by reading the game code first, then by one queued test on a disposable copy of a save. **If a hook can't be found or
-isn't safe, that feature only shows information in the panel and doesn't change the game.**
+Nothing has run in the game yet. Each hook is checked by reading the game code first (step 10, done on 1.7.0f1), then
+by one queued test on a disposable copy of a save (steps 11-13). **If a hook can't be found or isn't safe, that feature
+only shows information in the panel and doesn't change the game.**
 
-| Need | Used for | Check ([GAME_HOOKS.md](GAME_HOOKS.md)) |
-|---|---|---|
-| Load and save signals; a folder the mod can write to | Everything | V-04, V-05 (partly verified) |
-| Read production and use per good, company counts, population, jobs, unemployment | Reporting a city | V-10 to V-13 |
-| Change what one city pays for imported goods, without changing prices everywhere | Trade | V-17 (the hardest one) |
-| Change what one city's exports sell for | Trade | V-36 |
-| Limit how many people move in | Migration | V-33; see V-23 |
-| Make a company leave without deleting its building | Catch-up | V-34 |
-| Make households move out without deleting homes | Catch-up | V-35; see V-23 |
-| Raise the real demand for an industry (not just the bar on screen) | Catch-up growth | V-21 |
-| Add commuter traffic at an outside connection | Commuting | V-24 |
+| Need | Used for | Check ([GAME_HOOKS.md](GAME_HOOKS.md)) | Code reading (1.7.0f1) |
+|---|---|---|---|
+| Load and save signals; a folder the mod can write to | Everything | V-04, V-05 | partly verified |
+| Read production and use per good, company counts, population, jobs, unemployment | Reporting a city | V-10 to V-13, V-39 | verified; use split is derived |
+| Read zoned land and the game's demand per zone | Reporting a city | V-37, V-38 | partly verified / verified |
+| Change what one city pays for imported goods, without changing prices everywhere | Trade | V-17 | partly verified (only above the fixed price) |
+| Change what one city's exports sell for | Trade | V-36 | **false: information only** |
+| Limit how many people move in | Migration | V-33; see V-23 | partly verified |
+| Make a company leave without deleting its building | Catch-up | V-34 | verified (code) |
+| Make households move out without deleting homes | Catch-up | V-35; see V-23 | verified (code) |
+| Raise the real demand for an industry (not just the bar on screen) | Catch-up growth | V-21 | partly verified (fills empty buildings) |
+| Add commuter traffic at an outside connection | Commuting | V-24 | partly verified |
+| Tourists and residents' trips through outside connections | Visiting (read only) | V-42 | verified (code) |
 
 ## Decisions taken
 
