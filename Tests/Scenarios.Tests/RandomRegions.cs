@@ -92,6 +92,26 @@ public static class RandomChainRegions
         }
         region.WorldGateway("c0", "oc-road", TransportMode.Road, rng.Next(20, 200));   // at least one port
         if (rng.Next(2) == 0) region.WorldGateway($"c{n - 1}", "oc-road", TransportMode.Road, rng.Next(20, 200));
+
+        // Every other region also has a one-industry town whose industry needs far more workers than it has people
+        // (step 9b): it must neither empty out nor grow without bound. Its own generator, so the cities above are the
+        // same as before.
+        var extra = new Random(seed + 7_000);
+        if (extra.Next(2) == 0)
+        {
+            var id = $"c{n}";
+            region.City(id, $"City {n} (one industry)");
+            var town = new SyntheticCity(id).Gate("oc-road", TransportMode.Road).Gate("oc-rail", TransportMode.Rail);
+            var kind = extra.Next(2) == 0 ? "farm" : "ore-mine";
+            var industry = p.Industries.Single(x => x.Id == kind);
+            var companies = extra.Next(20, 40);
+            var capacity = companies * industry.CapacityPerCompany;
+            town.Resource(industry.Good, Math.Round(capacity * 0.9), extra.Next(0, 300), capacity, companies);
+            region.Publish(town.Capture());
+            var mode = extra.Next(2) == 0 ? TransportMode.Road : TransportMode.Rail;
+            var gate = "oc-" + mode.ToString().ToLowerInvariant();
+            region.Link("lx", id, gate, $"c{extra.Next(n)}", gate, mode, extra.Next(20, 300));
+        }
         return region;
     }
 }

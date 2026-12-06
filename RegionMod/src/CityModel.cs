@@ -16,8 +16,14 @@ namespace Regions.Mod
     {
         public string GroupId { get; set; } = "";
         public double Population { get; set; }
-        /// <summary>Jobs not tied to the simulated industries (services and so on); fixed.</summary>
+        /// <summary>Local jobs (shops and services: the jobs not tied to the simulated industries) per person. They follow
+        /// the population: newcomers bring them, and they go with people who move to another city. People who leave
+        /// the country because there is no work leave theirs behind (PeopleDynamics.Abroad).</summary>
+        public double LocalJobsPerPerson { get; set; }
+        /// <summary>Local jobs this period: LocalJobsPerPerson x Population (PeopleDynamics.Employment).</summary>
         public double OtherJobs { get; set; }
+        /// <summary>Workers of this group commuting in from other cities in the last period (they staff industries too).</summary>
+        public double CommutersIn { get; set; }
         // Results of the last period
         public double Jobs { get; set; }
         public double Employed { get; set; }
@@ -39,8 +45,12 @@ namespace Regions.Mod
         /// <summary>By group id. Empty when people are not simulated.</summary>
         public SortedDictionary<string, GroupState> People { get; set; } = new SortedDictionary<string, GroupState>(StringComparer.Ordinal);
 
-        /// <summary>Homes, in people. Never grows by itself.</summary>
+        /// <summary>Homes, in people. Grows where there is housing demand (PeopleDynamics.BuildHomes); never shrinks by
+        /// itself (abandoned homes stay).</summary>
         public double Housing { get; set; }
+        /// <summary>Homes the player has zoned for, in people: homes are only built up to this. Only the player zones
+        /// (in the loaded city, or a change made in the sandbox); a closed city never zones by itself.</summary>
+        public double ZonedHomes { get; set; }
         public double CommutersOut { get; set; }
         public double CommutersIn { get; set; }
         // Cumulative flows: moves between cities cancel across the region; only flows abroad change the total.
@@ -70,7 +80,9 @@ namespace Regions.Mod
         /// good is assumed, or an unnamed one if none is defined) gets the reported companies and capacity, and the
         /// reported use is split into business use and household use (Economy.BusinessShareOfUse). A city whose output or
         /// use of a good is unknown does not take part in that good. Reported people (population, employed, jobs by
-        /// group) and homes are taken as they are; a city that reports no people has none until PeopleDynamics.Attach.
+        /// group) and homes are taken as they are; local jobs per person come from the reported jobs, or from the rule
+        /// when jobs are not reported (PeopleDynamics.LocalJobsPerPerson). A city that reports no people has none until
+        /// PeopleDynamics.Attach.
         /// </summary>
         public static CityModel FromSnapshot(CitySnapshot snapshot, ModelParameters settings)
         {
@@ -113,16 +125,19 @@ namespace Regions.Mod
                 foreach (var g in snapshot.People)
                 {
                     var population = g.Population ?? 0;
-                    var jobs = g.Jobs ?? population * settings.People.InitialEmploymentRate;
+                    var industryJobs = PeopleDynamics.IndustryJobs(city, settings, g.GroupId);
+                    var perPerson = PeopleDynamics.LocalJobsPerPerson(population, industryJobs, g.Jobs, settings.People);
+                    var jobs = g.Jobs ?? perPerson * population + industryJobs;
                     var employed = Math.Min(population, g.Employed ?? Math.Min(population, jobs));
                     city.People[g.GroupId] = new GroupState
                     {
                         GroupId = g.GroupId, Population = population, Jobs = jobs, Employed = employed,
                         Unemployed = population - employed, Vacancies = Math.Max(0, jobs - employed),
-                        OtherJobs = Math.Max(0, jobs - PeopleDynamics.IndustryJobs(city, settings, g.GroupId)),
+                        LocalJobsPerPerson = perPerson, OtherJobs = perPerson * population,
                     };
                 }
                 city.Housing = snapshot.Housing ?? city.TotalPopulation() * settings.People.InitialHousingRatio;
+                city.ZonedHomes = snapshot.ZonedHomes ?? city.Housing * settings.People.ZonedHousingRatio;
                 foreach (var ind in city.Industries.Values) ind.Space = ind.Companies * settings.Economy.InitialSpaceRatio;
                 city.InitialSpending = PeopleDynamics.Spending(city, settings);
             }
@@ -132,7 +147,7 @@ namespace Regions.Mod
         /// <summary>A deep copy: a save, or the mod's estimate, never shares state with the live city.</summary>
         public CityModel Clone() => new CityModel
         {
-            CityId = CityId, Housing = Housing, CommutersOut = CommutersOut, CommutersIn = CommutersIn,
+            CityId = CityId, Housing = Housing, ZonedHomes = ZonedHomes, CommutersOut = CommutersOut, CommutersIn = CommutersIn,
             InternalArrivals = InternalArrivals, InternalDepartures = InternalDepartures,
             InternationalArrivals = InternationalArrivals, InternationalDepartures = InternationalDepartures, InitialSpending = InitialSpending,
             RaisedDemand = new SortedDictionary<string, RaisedDemand>(RaisedDemand.ToDictionary(kv => kv.Key,
@@ -149,7 +164,8 @@ namespace Regions.Mod
             }), StringComparer.Ordinal),
             People = new SortedDictionary<string, GroupState>(People.ToDictionary(kv => kv.Key, kv => new GroupState
             {
-                GroupId = kv.Value.GroupId, Population = kv.Value.Population, OtherJobs = kv.Value.OtherJobs, Jobs = kv.Value.Jobs,
+                GroupId = kv.Value.GroupId, Population = kv.Value.Population, LocalJobsPerPerson = kv.Value.LocalJobsPerPerson,
+                OtherJobs = kv.Value.OtherJobs, CommutersIn = kv.Value.CommutersIn, Jobs = kv.Value.Jobs,
                 Employed = kv.Value.Employed, Unemployed = kv.Value.Unemployed, Vacancies = kv.Value.Vacancies,
             }), StringComparer.Ordinal),
         };
@@ -163,6 +179,7 @@ namespace Regions.Mod
             Resources = Figures(template),
             People = People.Values.Select(g => new GroupObservation { GroupId = g.GroupId, Population = g.Population, Employed = g.Employed, Jobs = g.Jobs }).ToList(),
             Housing = People.Count > 0 ? Housing : (double?)null,
+            ZonedHomes = People.Count > 0 ? ZonedHomes : (double?)null,
         };
 
         /// <summary>The city's figures as the mod would report them on save (seq + 1, one more game day).</summary>

@@ -14,6 +14,11 @@ economic model plans are in [archive/](archive/).
 | 7. Closed cities and catch-up | **Done** 2026-12-05. On load, the city's save is compared with the mod's estimate: companies leave (V-34) and households move out (V-35) within caps, spread over 3 days, buildings and homes kept; industries that grew get raised demand (V-21); the rest is caught up on later loads. Preview before loading. The people ledger counts catch-up moves once, and the last day's moves are settled on save. |
 | 8. More goods and supply chains | **Done** 2026-12-05. Industries use inputs (counted as use; their price sets the margin, so a dearer input spreads down the chain); "chains" example with grain, food, ore and steel. Output follows what a producer can sell: unsold surplus is exported when that pays, otherwise producers make what the region buys. World goods come in through any reachable port, so no linked city is cut off. |
 | 9. Long stability runs | **Done** 2026-12-05. 30 random chain regions, each played for a year in random order with random changes, stay sane (finite prices within 20x the base, output within capacity, companies x0.68-1.28, region population x0.90-1.00); with one city loaded for 400 days, price swings never grow (congested regions keep a small, steady jitter); long runs are deterministic. Fixes: margins measured against the input cost at the start (a dear input shrinks output only by how much dearer it got), slower company growth (2%) and closing (1%). 1,568 tests pass. |
+| 9b. Population | **Done** 2026-12-05. Every city has local jobs (shops and services) that follow its people (at least 40% per person when its jobs are not reported), so a one-industry town no longer empties out: people who leave for lack of work leave their local jobs behind, and the decline stops (the user's steel town: 6000 -> about 3550 people, then holds; it used to fall to a few hundred). Homes are built where jobs are open and few homes are free, at most 0.3% a period, and only on land zoned for homes (default 1.2x the homes; a closed city never zones by itself). Departures from a closed city are capped at 1% of a group a period, moves into the loaded city included; people move between cities only for an unemployment gap above 1 point, and movers leave their local jobs behind (up to one job per person), so a neighbour of a growing city loses a few percent, not half (tested: a city the player never touched kept 97% while a zoned neighbour grew 61%). A factory needs workers: output is capped at capacity x the share its city can staff (people plus commuters in, against local jobs plus every industry's jobs at full capacity), so a small town cannot run more factories than its people can staff. Changes: zone homes and industrial space (%). Sandbox: population, homes and zoned land per city, population on the map, a warning when an industry needs far more workers than the city has, homes in the chart. 1,620 tests pass. |
+| 9c. Finished goods and longer chains | Next |
+| 9d. Commercial, office and demand | Not started |
+| 9e. Visiting | Not started |
+| 9f. Testing pass | Not started |
 | 10-13 | Not started |
 
 ## Why
@@ -91,6 +96,9 @@ fixed in the code.
      unemployment is high.
    - The loaded city can only take in as many people as the region has to spare.
    - Workers commute over short links. This adds traffic and congestion, and that is why it is kept.
+   - Every city has local jobs (shops and services) that follow its people, besides its industries' jobs. Homes are
+     built where jobs are open, only on land the player zoned; companies open only into zoned industrial space, and a
+     factory makes only as much as the city's workers can staff.
 7. **Closed cities.** Simulated roughly with the same groups: industries, companies, people, jobs.
 8. **Catch-up when a city loads.** The mod changes the city toward what was simulated while it was closed:
    - **companies leave** an industry that shrank (their buildings stay standing and empty; buildings are never
@@ -158,12 +166,73 @@ on its own.
    shortage of one good spreads along the chain.
 9. **Long stability runs.** Random regions, random settings, random play order (for example one city played for a
    year while the others stay closed), hundreds of in-game days. Fix whatever they find.
+9b. **Population.** **Done** 2026-12-05.
+   - Local jobs (shops and services) per person, in every city; they follow its people. Those who leave the country
+     for lack of work leave theirs behind, so a city whose industry dies shrinks and then holds.
+   - Homes are built where jobs are open, unemployment is low and few homes are free, only on land the player zoned
+     for homes. Zoned industrial space is the room companies can open into.
+   - Departures from a closed city capped per period; a small dead band on migration so people do not slosh between
+     cities.
+   - A factory needs workers: output is capped by the share of its capacity the city can staff.
+   - Sandbox: population, homes and zoned land per city; population on the map; zoning changes; a warning when an
+     industry needs far more workers than the city has.
+
+*Simulator only: steps 9c to 9e make the stand-in and the closed-city estimates behave like CS2; the mod's in-game
+effects stay the existing list (import and export prices, immigration limit, commuters, catch-up).*
+
+9c. **Finished goods and longer chains.** Next.
+   - People buy finished goods only: each good has a stage (raw, part, finished). A finished good's household use is
+     people x use per person (a setting per good), scaled by spending and price. Parts and raw goods are used only by
+     factories, plus an optional use by other businesses (for example construction).
+   - Shops are the local jobs, not a separate step.
+   - The world always buys exports at the world price minus freight (to confirm in the game in step 10).
+   - Default goods: grain -> food; ore -> steel; oil -> plastics; cars need steel and plastics (a good with two
+     inputs).
+   - Cost passes down the chain: dearer steel means fewer cars and dearer cars; a steel tariff shows in the car
+     city's car price. The sandbox shows how much of a price comes from its inputs.
+   - The growth loop (jobs -> people -> demand -> jobs) is bounded by zoned land and staffing (9b).
+   - Stability runs get three-step chains with people, and a test that swings do not grow from one step of a chain to
+     the next.
+   - Optional: buyers keep their supplier unless another is cheaper by a set margin, only if the swing tests show
+     buyers flipping.
+9d. **Commercial, office and demand.** Not started.
+   - Every industry belongs to a zone: extraction, industrial, commercial or office, and grows only into land zoned
+     for its type (zoned land per zone type per city, editable; the sandbox shows zoned against built for homes,
+     commercial, industrial and office).
+   - Local jobs split into city services (fixed per person) and shop jobs that follow what residents spend, capped by
+     zoned commercial land. Shops also sell services (meals, lodging, entertainment).
+   - Offices make one grouped "office services" good (it can be split later, for example software, financial,
+     media), used a little by factories and households. It needs well-educated workers and zoned office land, and
+     trades between cities with no freight and no traffic (nothing physical moves; tariffs can still apply).
+   - Demand: one figure per zone per city (residential, commercial, industrial, office), worked out from what drives
+     growth (open jobs and free homes; spending against shops; margins, workers and space; demand for the office
+     good and graduates). Growth in every zone follows it. The sandbox shows demand bars per city, labelled as
+     estimates.
+   - In the game the mod only reads the game's own demand to compare it with its estimate. It never writes or fakes
+     the game's demand bar (still ruled out).
+9e. **Visiting.** Not started. Residents shop and take leisure trips to nearby linked cities, and tourists visit.
+   Trips add traffic on links, like commuting, and the spending goes to the visited city's shops (and lodging for
+   overnight stays). Every rate is a setting. In the game, visiting is only read and estimated, never created by the
+   mod.
+9f. **Testing pass.** Not started.
+   - Settings at extremes (0, huge, nonsense): rejected clearly, or still stable.
+   - Everything on together over long runs with many switches.
+   - The speed of one day with 15-20 cities and all goods.
+   - The mod's files written, read back and continued give identical results; damaged or old files fail safely.
+   - Very different city sizes; adding or removing a city; loading an older save; a new empty city; the player
+     bulldozing an industry or de-zoning land.
 
 ### In the game
 
 10. **Find the game hooks** by reading the game code (no game run): for each row in "Game checks", is there a safe
     way to do it, and how? This only reads code, so it can also be done alongside the simulator steps for an early
-    warning.
+    warning. Also check:
+    - reading zoned land that is not built on yet (homes, and industry), and zoned land per zone type;
+    - whether the game reports a city's use of each good split between factories and shops/households, or only as a
+      total;
+    - whether outside connections always buy exports, and whether office goods are traded with them;
+    - reading the game's demand values per zone;
+    - how the game handles residents' leisure trips and tourists through outside connections.
 11. **The mod reads and reports.** The skeleton mod (branch `feature/b1-mod-skeleton`) runs in the game through the
     shared test queue, reads the city's figures and writes the city's file on save. It changes nothing; the test
     confirms the city behaves exactly as without the mod.

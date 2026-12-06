@@ -27,6 +27,12 @@ public sealed class PlaygroundCity
     public double? WorldGatewayKm { get; set; }
     /// <summary>Imports per day through the world connection before it gets crowded; null = the road default.</summary>
     public double? WorldCapacityPerDay { get; set; }
+    /// <summary>People living here, split across the people groups like their default populations; null = the groups' defaults.</summary>
+    public double? Population { get; set; }
+    /// <summary>Homes, in people; null = population x people.initialHousingRatio.</summary>
+    public double? Homes { get; set; }
+    /// <summary>Land zoned for homes, in people: homes are only built up to this; null = homes x people.zonedHousingRatio.</summary>
+    public double? ZonedHomes { get; set; }
 }
 
 /// <summary>Per game day. null means unknown, never zero.</summary>

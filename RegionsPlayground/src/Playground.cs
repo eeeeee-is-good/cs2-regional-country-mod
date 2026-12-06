@@ -118,10 +118,32 @@ public static class Playground
             if (c.WorldGatewayKm != null) city.Gate(WorldGate, TransportMode.Road);
             foreach (var (good, f) in c.Goods)
                 city.Resource(good, f.Output, f.InputUse, f.Capacity, f.Companies);
-            snapshots.Add(city.Capture());
+            var snapshot = city.Capture();
+            AddPeople(snapshot, c, model.Settings);
+            snapshots.Add(snapshot);
         }
 
         return new RegionState(manifest, snapshots);
+    }
+
+    /// <summary>
+    /// A city's people and homes, when the map sets any of them: the population is split across the groups like their
+    /// default populations; homes and zoned land default as in PeopleDynamics.Attach. Without them the city reports no
+    /// people and gets the groups' defaults when the region starts.
+    /// </summary>
+    public static void AddPeople(CitySnapshot snapshot, PlaygroundCity c, ModelParameters settings)
+    {
+        if (c.Population == null && c.Homes == null && c.ZonedHomes == null) return;
+        var groups = settings.PeopleGroups.OrderBy(g => g.Id, StringComparer.Ordinal).ToList();
+        var defaults = groups.Sum(g => g.DefaultPopulation);
+        var population = c.Population ?? defaults;
+        snapshot.People = groups.Select(g => new GroupObservation
+        {
+            GroupId = g.Id,
+            Population = defaults > 0 ? population * g.DefaultPopulation / defaults : population / Math.Max(1, groups.Count),
+        }).ToList();
+        snapshot.Housing = c.Homes ?? population * settings.People.InitialHousingRatio;
+        snapshot.ZonedHomes = c.ZonedHomes ?? snapshot.Housing * settings.People.ZonedHousingRatio;
     }
 
     /// <summary>The same region as ToState, as a simulator scenario (cities published in map order).</summary>
@@ -147,8 +169,12 @@ public static class Playground
         try { problems.AddRange(RegionStateValidator.Validate(ToState(model))); }
         catch (ArgumentException ex) { problems.Add(ex.Message); }
         foreach (var c in model.Cities)
+        {
             foreach (var good in c.Goods.Keys.Where(g => model.Settings.Goods.All(x => x.Id != g)))
                 problems.Add($"cities[{c.Id}]: reports '{good}', which is not in the goods list");
+            foreach (var (name, v) in new[] { ("population", c.Population), ("homes", c.Homes), ("zonedHomes", c.ZonedHomes) })
+                if (v is double x && !(x >= 0 && double.IsFinite(x))) problems.Add($"cities[{c.Id}].{name} must be a number >= 0, got {x}");
+        }
         return problems;
     }
 
@@ -187,7 +213,8 @@ public static class Playground
                     case "switch": response.CatchUp = session.Switch(request.City ?? "")?.Describe(session.Settings) ?? new(); break;
                     case "change":
                         if (request.Change == null) throw new ArgumentException("no change given");
-                        foreach (var pct in new[] { request.Change.WorldPricePercent, request.Change.CapacityPercent, request.Change.UsePercent })
+                        foreach (var pct in new[] { request.Change.WorldPricePercent, request.Change.CapacityPercent, request.Change.UsePercent,
+                                                    request.Change.HomesPercent, request.Change.IndustryPercent })
                             if (!double.IsFinite(pct) || pct < -100 || pct > 1000) throw new ArgumentException("changes must be between -100% and +1000%");
                         session.Apply(request.Change);
                         break;

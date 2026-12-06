@@ -66,10 +66,17 @@ namespace Regions.Mod
 
             var r = s.People;
             Share("people.initialEmploymentRate", r.InitialEmploymentRate);
+            Share("people.minLocalJobShare", r.MinLocalJobShare);
             NonNegative("people.initialHousingRatio", r.InitialHousingRatio);
+            NonNegative("people.zonedHousingRatio", r.ZonedHousingRatio);
+            Share("people.housingGrowth", r.HousingGrowth);
+            Share("people.freeHousingTarget", r.FreeHousingTarget);
+            Share("people.housingDemandUnemployment", r.HousingDemandUnemployment);
+            Share("people.maxDepartureShare", r.MaxDepartureShare);
             NonNegative("people.commuteMaxKm", r.CommuteMaxKm);
             Share("people.migrationRate", r.MigrationRate);
             Share("people.maxMigrationShare", r.MaxMigrationShare);
+            Share("people.migrationMinGap", r.MigrationMinGap);
             Share("people.immigrationRate", r.ImmigrationRate);
             Share("people.emigrationThreshold", r.EmigrationThreshold);
             Share("people.emigrationRate", r.EmigrationRate);
