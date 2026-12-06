@@ -51,7 +51,7 @@ public sealed class RegionFolder : IRegionStorage
 
     public RegionManifest ReadRegion() => Read<RegionManifest>(RegionPath);
 
-    public void WriteRegion(RegionManifest manifest) => AtomicWrite(RegionPath, RegionJson.ToBytes(manifest));
+    public void WriteRegion(RegionManifest manifest) => Write(RegionPath, manifest);
 
     /// <summary>Each city's latest snapshot, in city id order. Cities that have never published are left out.</summary>
     IReadOnlyList<CitySnapshot> IRegionStorage.ReadCities() => ReadCities();
@@ -87,7 +87,7 @@ public sealed class RegionFolder : IRegionStorage
                 throw new RegionFolderException($"city '{snapshot.CityId}': seq {snapshot.Seq} is not newer than the saved {current.Seq}");
         }
         Directory.CreateDirectory(CitiesDirectory);
-        AtomicWrite(path, RegionJson.ToBytes(snapshot));
+        Write(path, snapshot);
     }
 
     /// <summary>The region and every city's latest snapshot, ready for the engine.</summary>
@@ -96,19 +96,38 @@ public sealed class RegionFolder : IRegionStorage
     /// <summary>The applied prices, or null before the first period.</summary>
     public SignalState? ReadSignals() => File.Exists(SignalsPath) ? Read<SignalState>(SignalsPath) : null;
 
-    public void WriteSignals(SignalState signals) => AtomicWrite(SignalsPath, RegionJson.ToBytes(signals));
+    public void WriteSignals(SignalState signals) => Write(SignalsPath, signals);
 
     /// <summary>The region's clock; day 0 with nothing loaded before the first session.</summary>
     public RegionClock ReadClock() => File.Exists(ClockPath) ? Read<RegionClock>(ClockPath) : new RegionClock();
 
-    public void WriteClock(RegionClock clock) => AtomicWrite(ClockPath, RegionJson.ToBytes(clock));
+    public void WriteClock(RegionClock clock) => Write(ClockPath, clock);
 
-    public CityModel? ReadEstimate(string cityId) => File.Exists(EstimatePath(cityId)) ? Read<CityModel>(EstimatePath(cityId)) : null;
+    public CityModel? ReadEstimate(string cityId)
+    {
+        var path = EstimatePath(cityId);
+        if (!File.Exists(path)) return null;
+        var city = Read<CityModel>(path);
+        if (!string.Equals(city.CityId, cityId, StringComparison.Ordinal))
+            throw new RegionFolderException($"{path}: holds city '{city.CityId}', but the file name says otherwise");
+        return city;
+    }
 
     public void WriteEstimate(CityModel city)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(EstimatePath(city.CityId))!);
-        AtomicWrite(EstimatePath(city.CityId), RegionJson.ToBytes(city));
+        Write(EstimatePath(city.CityId), city);
+    }
+
+    /// <summary>Step 9f: deletes a removed city's published figures and estimate (only files inside this folder).</summary>
+    public void DeleteCity(string cityId)
+    {
+        foreach (var path in new[] { CityPath(cityId), EstimatePath(cityId) })
+        {
+            if (!Path.GetFullPath(path).StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                throw new RegionFolderException($"city id '{cityId}' points outside the region folder");
+            if (File.Exists(path)) File.Delete(path);
+        }
     }
 
     /// <summary>
@@ -122,10 +141,38 @@ public sealed class RegionFolder : IRegionStorage
         return next;
     }
 
+    /// <summary>
+    /// Reads one file. Step 9f: anything wrong with it is a RegionFolderException naming the file, never another
+    /// exception later: not JSON or cut off, a wrong type or an unknown field (JsonException, or the converters'
+    /// NotSupportedException and InvalidOperationException), a null where the model needs a value (RegionJsonCheck), or a
+    /// file written by a newer version of the mod. A field that is missing gets its default, so older files load.
+    /// </summary>
     private static T Read<T>(string path)
     {
-        try { return RegionJson.FromBytes<T>(File.ReadAllBytes(path)); }
-        catch (JsonException ex) { throw new RegionFolderException($"{path}: not a valid file ({ex.Message})"); }
+        T value;
+        try { value = RegionJson.FromBytes<T>(File.ReadAllBytes(path)); }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException or ArgumentException)
+        {
+            throw new RegionFolderException($"{path}: not a valid file ({ex.Message})");
+        }
+        var problems = RegionJsonCheck.Nulls(value);
+        var version = value switch { RegionManifest m => m.Version, CitySnapshot s => s.Version, _ => DataVersion.Current };
+        if (version > DataVersion.Current) problems.Add($"version {version} is newer than this mod reads ({DataVersion.Current}); update the mod");
+        if (problems.Count > 0) throw new RegionFolderException($"{path}: not a valid file ({string.Join("; ", problems)})");
+        return value;
+    }
+
+    /// <summary>Writes one file safely: nothing is written if the value cannot be written as valid JSON (a number that
+    /// is not finite, for example), so a bad state never replaces a good file.</summary>
+    private static void Write<T>(string path, T value)
+    {
+        byte[] bytes;
+        try { bytes = RegionJson.ToBytes(value); }
+        catch (Exception ex) when (ex is ArgumentException or JsonException or NotSupportedException or InvalidOperationException)
+        {
+            throw new RegionFolderException($"{path}: not written, the data is not valid ({ex.Message})");
+        }
+        AtomicWrite(path, bytes);
     }
 
     /// <summary>Writes a temporary file next to the target, then moves it over the target.</summary>
@@ -148,7 +195,7 @@ public static class RegionJson
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         NumberHandling = JsonNumberHandling.Strict,
         WriteIndented = true,
-        Converters = { new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false) },
+        Converters = { new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false), new OrdinalSortedDictionaryConverter() },
     };
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);

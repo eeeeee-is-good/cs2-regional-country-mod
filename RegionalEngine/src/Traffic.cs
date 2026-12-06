@@ -99,6 +99,7 @@ namespace Regions.Engine
                 };
 
             var goods = m.Parameters.Goods.Select(g => g.Id).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            var latestById = state.Snapshots.ToDictionary(s => s.CityId, StringComparer.Ordinal);
             var sources = new SortedDictionary<string, SortedDictionary<string, double>>(StringComparer.Ordinal);
             var rounds = rule == null ? 1 : Rounds;
             foreach (var l in traffic.Links.Values) { l.Flow = l.OtherTraffic; l.Multiplier = Multiplier(rule, l.Flow, l.Capacity); }
@@ -107,10 +108,12 @@ namespace Regions.Engine
                 var linkFlow = traffic.Links.ToDictionary(kv => kv.Key, kv => kv.Value.OtherTraffic, StringComparer.Ordinal);
                 var gatewayFlow = traffic.Gateways.Keys.ToDictionary(id => id, _ => 0.0, StringComparer.Ordinal);
                 var chosen = new SortedDictionary<string, string>(StringComparer.Ordinal);
+                // This round's routes at the current freight, shared by every good (they depend only on the links).
+                var graph = new RouteGraph(m, latestById, traffic.LinkMultiplier);
 
                 foreach (var good in goods)
                 {
-                    var ctx = QuoteContext.Create(state, good, traffic);
+                    var ctx = QuoteContext.Create(state, good, traffic, graph);
                     if (!ctx.Known || ctx.Good!.Local) continue;   // a local good is never traded
                     foreach (var city in m.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal))
                     {
@@ -165,6 +168,7 @@ namespace Regions.Engine
             // the sellers it can reach in proportion to their spare, rather than given to the first in id order.
             var latest = state.Snapshots.ToDictionary(s => s.CityId, StringComparer.Ordinal);
             var contexts = new Dictionary<string, QuoteContext>(StringComparer.Ordinal);
+            RouteGraph? finalGraph = null;
             foreach (var kv in traffic.Sources)
             {
                 var slash = kv.Key.LastIndexOf('/');
@@ -173,7 +177,8 @@ namespace Regions.Engine
                 if (obs == null || !(DemandRule.Deficit(obs) is double need) || need <= 0) continue;
                 if (state.Good(good)?.Weightless == true)
                 {
-                    if (!contexts.TryGetValue(good, out var ctx)) contexts[good] = ctx = QuoteContext.Create(state, good, traffic);
+                    finalGraph ??= new RouteGraph(m, latestById, traffic.LinkMultiplier);
+                    if (!contexts.TryGetValue(good, out var ctx)) contexts[good] = ctx = QuoteContext.Create(state, good, traffic, finalGraph);
                     var fromRegion = kv.Value.Where(s => s.FromCityId != null).Sum(s => s.Share) * need;
                     var sellers = m.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal)
                         .Where(c => c != buyer && latest.ContainsKey(c) && ctx.RouteBetween(c, buyer) != null)

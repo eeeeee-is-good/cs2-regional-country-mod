@@ -78,14 +78,25 @@ namespace Regions.Mod
         /// </summary>
         public static ModRuntime StartRegion(IRegionStorage storage, RegionManifest manifest, IEnumerable<CitySnapshot> snapshots)
         {
-            storage.WriteRegion(manifest);
+            var settings = Checked(manifest?.Parameters);   // step 9f: nothing is written for settings the model cannot run on
+            storage.WriteRegion(manifest!);
             foreach (var snapshot in snapshots.OrderBy(s => s.CityId, StringComparer.Ordinal))
             {
                 storage.WriteCity(snapshot);
-                storage.WriteEstimate(Estimate(snapshot, manifest.Parameters));
+                storage.WriteEstimate(Estimate(snapshot, settings));
             }
             storage.WriteClock(new RegionClock());
             return new ModRuntime(storage);
+        }
+
+        /// <summary>The settings, if the model can run on them (SettingsCheck); otherwise a RegionStateException naming every
+        /// problem, before anything is changed or written (step 9f: a region file edited by hand, or damaged, stops the
+        /// mod instead of running it on nonsense).</summary>
+        public static ModelParameters Checked(ModelParameters? settings)
+        {
+            var problems = settings == null ? new List<string> { "settings are missing" } : SettingsCheck.Problems(settings);
+            if (problems.Count > 0) throw new RegionStateException(problems);
+            return settings!;
         }
 
         /// <summary>The mod's model of a city built from its figures; default populations if it reports none.</summary>
@@ -114,7 +125,7 @@ namespace Regions.Mod
         {
             var clock = Clock;
             if (clock.Loaded != null) throw new InvalidOperationException($"{clock.Loaded} is loaded; close it first");
-            var settings = Storage.ReadRegion().Parameters;
+            var settings = Checked(Storage.ReadRegion().Parameters);
             var figures = game.ReadFigures();
             var next = clock.Copy();
             next.Loaded = game.CityId;
@@ -128,7 +139,8 @@ namespace Regions.Mod
             next.Outstanding.Remove(game.CityId);
             if (plan != null)
             {
-                if (!plan.Remaining.IsEmpty()) next.Outstanding[game.CityId] = plan.Remaining;
+                // Step 9f: kept even when under half a person: dropping it would lose those people from the region.
+                if (plan.Remaining.Companies.Count > 0 || plan.Remaining.People.Count > 0) next.Outstanding[game.CityId] = plan.Remaining;
                 foreach (var kv in plan.DemandTargets) game.RaiseDemand(kv.Key, kv.Value, settings.CatchUp.DemandBoostDays);
                 foreach (var kv in plan.NewcomersOwed) next.OwedIn[kv.Key] = kv.Value;
                 if (plan.CompaniesLeave.Count > 0 || plan.HouseholdsLeave.Count > 0)
@@ -155,7 +167,7 @@ namespace Regions.Mod
             var clock = Clock;
             if (clock.Loaded != game.CityId) throw new InvalidOperationException($"{game.CityId} is not the loaded city");
             var region = Storage.ReadRegion();
-            var settings = region.Parameters;
+            var settings = Checked(region.Parameters);
             var published = Storage.ReadCities().ToDictionary(s => s.CityId, StringComparer.Ordinal);
 
             // Every city as the mod sees it today: the loaded one live, the closed ones as estimates.
@@ -253,9 +265,9 @@ namespace Regions.Mod
             next.LoadedPopulation.Clear();
             next.MigrantOffers.Clear();
             // Catch-up not finished: newcomers still owed, companies and households not yet moved, wait for the next load.
-            if (next.OwedIn.Values.Any(v => v > 0.5) || next.Progress != null)
+            if (next.OwedIn.Values.Any(v => v > 1e-9) || next.Progress != null)
                 if (!next.Outstanding.ContainsKey(game.CityId)) next.Outstanding[game.CityId] = new CatchUpGap();
-            foreach (var kv in next.OwedIn.Where(kv => kv.Value > 0.5))
+            foreach (var kv in next.OwedIn.Where(kv => kv.Value > 1e-9))
             {
                 var gap = next.Outstanding[game.CityId];
                 gap.People[kv.Key] = (gap.People.TryGetValue(kv.Key, out var v) ? v : 0) + kv.Value;
@@ -268,6 +280,75 @@ namespace Regions.Mod
                 foreach (var kv in next.Progress.CompaniesLeft) gap.Companies[kv.Key] = (gap.Companies.TryGetValue(kv.Key, out var v) ? v : 0) - kv.Value;
                 foreach (var kv in next.Progress.HouseholdsLeft) gap.People[kv.Key] = (gap.People.TryGetValue(kv.Key, out var v) ? v : 0) - kv.Value;
                 next.Progress = null;
+            }
+            Storage.WriteClock(next);
+        }
+
+        /// <summary>
+        /// Step 9f: a city joins a region in progress (a new save, or an existing city brought in), with its links and world
+        /// connections. It joins as it reports itself (its people come into the region with it; they are not migrants),
+        /// published as of today; the mod's estimate of it starts from its figures (default populations if it reports
+        /// none, as at the start of a region), and it has nothing to catch up on. Refused, with nothing written, if the
+        /// id is taken or the region would not be valid (a link to an unknown city, for example). Any time, also while
+        /// another city is loaded: from the next day the loaded city trades with it.
+        /// </summary>
+        public void AddCity(CityEntry entry, CitySnapshot figures, IEnumerable<LinkEntry>? links = null, IEnumerable<WorldGateway>? gateways = null)
+        {
+            var region = Storage.ReadRegion();
+            var settings = Checked(region.Parameters);
+            if (string.IsNullOrEmpty(entry.CityId)) throw new ArgumentException("a city needs an id");
+            if (region.Cities.Any(c => c.CityId == entry.CityId)) throw new ArgumentException($"city '{entry.CityId}' is already in the region");
+            if (figures.CityId != entry.CityId) throw new ArgumentException($"the figures are for '{figures.CityId}', not '{entry.CityId}'");
+            // A new manifest: the stored one (which in memory is the live object) changes only once everything checks out.
+            region = new RegionManifest
+            {
+                Version = region.Version, RegionId = region.RegionId, Parameters = region.Parameters,
+                Cities = region.Cities.Append(entry).ToList(),
+                Links = region.Links.Concat(links ?? Enumerable.Empty<LinkEntry>()).ToList(),
+                WorldGateways = region.WorldGateways.Concat(gateways ?? Enumerable.Empty<WorldGateway>()).ToList(),
+            };
+            var published = WithIdentity(figures, Math.Max(1, figures.Seq), Clock.Day);
+            var problems = RegionStateValidator.Validate(new RegionState(region, Storage.ReadCities().Append(published)));
+            if (problems.Count > 0) throw new RegionStateException(problems);
+            Storage.WriteRegion(region);
+            Storage.WriteCity(published);
+            Storage.WriteEstimate(Estimate(published, settings));
+        }
+
+        /// <summary>
+        /// Step 9f: a city leaves a region in progress, with its links and world connections. Not the loaded city (close it
+        /// first). Its people leave the region with it (they are not emigrants). What the clock still holds for it (catch-up
+        /// left over, migrants it offered, commuters and visitors on its links) and its prices go too; the other cities
+        /// lose its trade from the next day. Its published figures and the mod's estimate are deleted; its save, in the
+        /// game, is the player's and is never touched.
+        /// </summary>
+        public void RemoveCity(string cityId)
+        {
+            var clock = Clock;
+            if (clock.Loaded == cityId) throw new InvalidOperationException($"{cityId} is loaded; close it first");
+            var region = Storage.ReadRegion();
+            if (region.Cities.All(c => c.CityId != cityId)) throw new ArgumentException($"city '{cityId}' is not in the region");
+            var links = new HashSet<string>(region.Links.Where(l => l.A.CityId == cityId || l.B.CityId == cityId).Select(l => l.LinkId), StringComparer.Ordinal);
+            region = new RegionManifest
+            {
+                Version = region.Version, RegionId = region.RegionId, Parameters = region.Parameters,
+                Cities = region.Cities.Where(c => c.CityId != cityId).ToList(),
+                Links = region.Links.Where(l => !links.Contains(l.LinkId)).ToList(),
+                WorldGateways = region.WorldGateways.Where(g => g.CityId != cityId).ToList(),
+            };
+
+            var next = clock.Copy();
+            next.Outstanding.Remove(cityId);
+            foreach (var key in next.MigrantOffers.Keys.Where(k => k.StartsWith(cityId + "/", StringComparison.Ordinal)).ToList()) next.MigrantOffers.Remove(key);
+            foreach (var id in links) { next.CommuterLoads.Remove(id); next.VisitorTrips.Remove(id); }
+            var signals = Storage.ReadSignals();
+
+            Storage.DeleteCity(cityId);
+            Storage.WriteRegion(region);
+            if (signals != null)
+            {
+                signals.Signals.RemoveAll(s => s.CityId == cityId);
+                Storage.WriteSignals(signals);
             }
             Storage.WriteClock(next);
         }

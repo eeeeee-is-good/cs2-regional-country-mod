@@ -95,7 +95,8 @@ namespace Regions.Mod
                 var faced = MixedPrice(city.Output(use.Good), use.Total, sell(use.Good) ?? buy(use.Good) ?? basePrice,
                                        buy(use.Good) ?? sell(use.Good) ?? basePrice);
                 use.ReferencePrice ??= faced;
-                var ratio = faced / Math.Max(use.ReferencePrice.Value, 1e-9);
+                // A good that was free and still is (a producer price of 0) keeps its use: the ratio is 1, not 0 / tiny.
+                var ratio = use.ReferencePrice.Value > 0 || faced > 0 ? faced / Math.Max(use.ReferencePrice.Value, 1e-9) : 1;
                 var wanted = use.HouseholdBaseUse * Math.Pow(Math.Max(ratio, 1e-9), -(good?.PriceSensitivity ?? 0));
                 use.HouseholdUse += r.Adjustment * (wanted - use.HouseholdUse);
             }
@@ -122,7 +123,9 @@ namespace Regions.Mod
                     // price. (A plant that has always imported its inputs at a high price is not treated as failing on day one.)
                     var inputCost = InputCosts(city, settings, ind.IndustryId, buy, sell).Sum(c => c.Cost);
                     ind.ReferenceInputCost ??= inputCost;
-                    var ratio = ((sell(ind.Good) ?? basePrice) - (inputCost - ind.ReferenceInputCost.Value)) / Math.Max(basePrice, 1e-9);
+                    var margin = (sell(ind.Good) ?? basePrice) - (inputCost - ind.ReferenceInputCost.Value);
+                    // A good with a producer price of 0: it makes what it reported while its margin holds (not 0 / tiny).
+                    var ratio = basePrice > 0 ? margin / basePrice : margin >= 0 ? 1 : 0;
                     wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(ratio, 1e-9), r.SupplyElasticity));
                     if (sellable?.Invoke(ind.Good) is double most) wanted = Math.Min(wanted, Math.Max(0, most));
                 }

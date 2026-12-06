@@ -39,6 +39,9 @@ namespace Regions.Simulator
         /// <summary>Zoning: land zoned for homes changes by this much. Homes are then built as demand allows; built homes
         /// are never demolished.</summary>
         public double HomesPercent { get; set; }
+        /// <summary>Step 9f: zoning in people, added after HomesPercent: how a player zones homes in a city that has none
+        /// zoned yet (a new, empty city), where a percentage of nothing is nothing.</summary>
+        public double HomesAdded { get; set; }
         /// <summary>Zoning: land zoned for industry (industrial zone, in company slots) changes by this much. Companies then
         /// open into it where there is local demand for their goods and idle workers can staff them. (Before step 9d it
         /// changed the room of all the city's industries.)</summary>
@@ -240,7 +243,7 @@ namespace Regions.Simulator
             }
             // The player zones land: homes and companies come later, as demand allows. Zoning less never demolishes what is
             // built: it only leaves no free land.
-            city.ZonedHomes = Math.Max(0, Math.Max(city.ZonedHomes, city.Housing) * (1 + change.HomesPercent / 100));
+            city.ZonedHomes = Math.Max(0, Math.Max(city.ZonedHomes, city.Housing) * (1 + change.HomesPercent / 100) + change.HomesAdded);
             foreach (ZoneType zone in Enum.GetValues(typeof(ZoneType)))
             {
                 var pct = change.ZonePercent(zone);
@@ -249,6 +252,23 @@ namespace Regions.Simulator
                 city.Zoned.Set(zone, Math.Max(0, land * (1 + pct / 100)));
             }
             if (!loaded) Storage.WriteEstimate(city);
+        }
+
+        /// <summary>Step 9f: a city joins the region now (ModRuntime.AddCity). In the stand-in game it gets a save as of today,
+        /// made from its figures.</summary>
+        public void AddCity(CityEntry entry, CitySnapshot figures, IEnumerable<LinkEntry>? links = null, IEnumerable<WorldGateway>? gateways = null)
+        {
+            Mod.AddCity(entry, figures, links, gateways);
+            Game.Identities[entry.CityId] = figures;
+            Game.Saves[entry.CityId] = new SavedCity { Day = Clock.Day, City = Storage.ReadEstimate(entry.CityId)!.Clone() };
+        }
+
+        /// <summary>Step 9f: a closed city leaves the region now (ModRuntime.RemoveCity). The stand-in game forgets it too.</summary>
+        public void RemoveCity(string cityId)
+        {
+            Mod.RemoveCity(cityId);
+            Game.Saves.Remove(cityId);
+            Game.Identities.Remove(cityId);
         }
 
         private DayRecord Record(GameCity game, SignalState signals)

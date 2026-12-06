@@ -267,6 +267,8 @@ public static class Playground
                                                     request.Change.HomesPercent, request.Change.IndustryPercent, request.Change.ExtractionPercent,
                                                     request.Change.CommercialPercent, request.Change.OfficePercent })
                             if (!double.IsFinite(pct) || pct < -100 || pct > 1000) throw new ArgumentException("changes must be between -100% and +1000%");
+                        if (!double.IsFinite(request.Change.HomesAdded) || request.Change.HomesAdded < 0 || request.Change.HomesAdded > 1e7)
+                            throw new ArgumentException("homes zoned must be between 0 and 10,000,000 people");
                         session.Apply(request.Change);
                         break;
                     case "play":

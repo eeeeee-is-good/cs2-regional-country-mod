@@ -18,7 +18,10 @@ A region is one folder of plain JSON files, outside any save (`RegionFolder.cs`)
 - **Never touches saves.** Nothing outside the folder is read or written.
 - **Safe writes.** Every file is written to `<file>.tmp` first, then moved over the target, so a crash never leaves half a file.
 - **Newer only.** `WriteCity` accepts a snapshot only for a city in `region.json`, and only with a higher `seq` than the one saved. Loading an older save can never overwrite newer figures.
-- **Clear errors.** A file that isn't valid JSON, has unknown properties, or holds a different city than its name says is reported with its path (`RegionFolderException`).
+- **Clear errors.** A file that isn't valid JSON, has unknown properties, a wrong type, a null where the model needs a value (`RegionJsonCheck`), a newer version, or holds a different city than its name says is reported with its path (`RegionFolderException`), before anything is written. A field that is missing gets its default, so older files load.
+- **Nothing invalid is written.** A value that can't be written as JSON (a number that is not finite) is refused before the file is touched.
+- **Same order back.** Sorted dictionaries are read back with ordinal keys (`OrdinalSortedDictionaryConverter`), as the model makes them, so a session continued from the files gives exactly the same numbers as one that never left memory.
+- `DeleteCity` removes a city's figures and estimate when it leaves the region (step 9f).
 - `Create` refuses a folder that already has files in it.
 
 ## Use

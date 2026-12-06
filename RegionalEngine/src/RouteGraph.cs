@@ -26,6 +26,11 @@ namespace Regions.Engine
     public sealed class RouteGraph
     {
         private readonly List<Edge> _edges = new List<Edge>();
+        /// <summary>Usable edges by the city they leave, in the order of _edges (link id, A to B before B to A).</summary>
+        private readonly Dictionary<string, List<Edge>> _out = new Dictionary<string, List<Edge>>(StringComparer.Ordinal);
+        /// <summary>Cheapest paths from one city to every city it reaches, by (from, modes as a bit mask); null when a path
+        /// cost overflowed on the way (then each query is searched on its own, as before, so it fails exactly as before).</summary>
+        private readonly Dictionary<(string From, int Modes), Dictionary<string, Label>?> _trees = new Dictionary<(string, int), Dictionary<string, Label>?>();
 
         private sealed class Edge
         {
@@ -56,6 +61,11 @@ namespace Regions.Engine
                 if (link.Bidirectional)
                     _edges.Add(new Edge(link.B.CityId, link.A.CityId, link.LinkId, link.Mode, cost, baseCost));
             }
+            foreach (var e in _edges)
+            {
+                if (!_out.TryGetValue(e.From, out var list)) _out[e.From] = list = new List<Edge>();
+                list.Add(e);
+            }
         }
 
         /// <summary>The link usability rule described on this class.</summary>
@@ -83,8 +93,64 @@ namespace Regions.Engine
         /// Dijkstra over cities (all costs are finite and non-negative, so it terminates on any graph,
         /// including cycles and zero-cost links). Ties are broken by the ordinal link-id sequence, so the
         /// result never depends on input order.
+        /// Step 9f (speed): the search from a city runs once to every city it reaches and is kept, so asking for many
+        /// destinations from the same city costs one search. The labels are those of a search stopped at the destination
+        /// (Dijkstra's labels are final once a city is taken, and extending a path never makes it compare lower), so
+        /// every route is exactly what it was.
         /// </summary>
         public Route? Cheapest(string from, string to, IReadOnlyCollection<TransportMode> modes)
+        {
+            var key = (from, Mask(modes));
+            Dictionary<string, Label>? tree;
+            lock (_trees)
+            {
+                if (!_trees.TryGetValue(key, out tree)) _trees[key] = tree = Tree(from, modes);
+            }
+            if (tree == null) return Search(from, to, modes);
+            return tree.TryGetValue(to, out var label) ? new Route(label.Cost, label.BaseCost, label.Path) : null;
+        }
+
+        private static int Mask(IReadOnlyCollection<TransportMode> modes)
+        {
+            var mask = 0;
+            foreach (var m in modes) mask |= 1 << (int)m;
+            return mask;
+        }
+
+        /// <summary>Every city reachable from <paramref name="from"/> with its cheapest label: the search below, run to the
+        /// end. null if a path cost overflows on the way.</summary>
+        private Dictionary<string, Label>? Tree(string from, IReadOnlyCollection<TransportMode> modes)
+        {
+            var best = new Dictionary<string, Label>(StringComparer.Ordinal) { [from] = new Label(0, 0, new List<string>()) };
+            var done = new Dictionary<string, Label>(StringComparer.Ordinal);
+            while (true)
+            {
+                string? u = null;
+                Label? lu = null;
+                foreach (var kv in best)
+                {
+                    if (lu == null) { u = kv.Key; lu = kv.Value; continue; }
+                    var cmp = Compare(kv.Value, lu);
+                    if (cmp < 0 || (cmp == 0 && string.CompareOrdinal(kv.Key, u) < 0)) { u = kv.Key; lu = kv.Value; }
+                }
+                if (u == null || lu == null) return done;
+                best.Remove(u);
+                done[u] = lu;
+                if (!_out.TryGetValue(u, out var edges)) continue;
+                foreach (var e in edges)
+                {
+                    if (done.ContainsKey(e.To) || !modes.Contains(e.Mode)) continue;
+                    var cost = lu.Cost + e.Cost;
+                    if (!Num.IsFinite(cost)) return null;
+                    var cand = new Label(cost, lu.BaseCost + e.BaseCost, new List<string>(lu.Path) { e.LinkId });
+                    if (!best.TryGetValue(e.To, out var cur) || Compare(cand, cur) < 0) best[e.To] = cand;
+                }
+            }
+        }
+
+        /// <summary>The search for one destination, stopped when it is reached (used when a full search overflows, so it
+        /// fails exactly where it always did).</summary>
+        private Route? Search(string from, string to, IReadOnlyCollection<TransportMode> modes)
         {
             var best = new Dictionary<string, Label>(StringComparer.Ordinal) { [from] = new Label(0, 0, new List<string>()) };
             var done = new HashSet<string>(StringComparer.Ordinal);

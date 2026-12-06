@@ -25,6 +25,14 @@
         "dependencies": {
           "Regions.Contracts": "[1.0.0, )"
         }
+      },
+      "Regions.RegionStore": {
+        "type": "Project",
+        "dependencies": {
+          "Regions.Contracts": "[1.0.0, )",
+          "Regions.Mod": "[1.0.0, )",
+          "Regions.RegionalEngine": "[1.0.0, )"
+        }
       }
     }
   }

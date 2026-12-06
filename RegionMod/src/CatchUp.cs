@@ -118,14 +118,16 @@ namespace Regions.Mod
                 if (kv.Value <= -0.5 && n > 0) plan.HouseholdsLeave[kv.Key] = n;
                 else if (kv.Value >= 0.5 && n > 0) plan.NewcomersOwed[kv.Key] = n;
                 else n = 0;
-                Carry(plan.Remaining.People, kv.Key, kv.Value - Math.Sign(kv.Value) * n);
+                // Step 9f: people are carried to the next load however few (under half a person is not caught up, but
+                // dropping it would lose them from the region's count); companies under half a company are dropped.
+                Carry(plan.Remaining.People, kv.Key, kv.Value - Math.Sign(kv.Value) * n, least: 1e-9);
             }
             return plan;
         }
 
-        private static void Carry(SortedDictionary<string, double> into, string key, double value)
+        private static void Carry(SortedDictionary<string, double> into, string key, double value, double least = 0.5)
         {
-            if (Math.Abs(value) >= 0.5) into[key] = value;
+            if (Math.Abs(value) >= least) into[key] = value;
         }
     }
 }
