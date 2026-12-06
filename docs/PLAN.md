@@ -412,6 +412,35 @@ only shows information in the panel and doesn't change the game.**
   their size. Decided: home competes with the destinations (`visits.homeWeight`, default 1), for closed cities and for
   the loaded city's trips the mod credits; the rest stay home or leave the region. The town now gets a few dozen a day.
   0 restores step 9e's behaviour.
+- **Everything follows the population** (2026-12-06, the user: "tie literally everything to population ... make it so
+  that I can set caps to housing, industrial, etc"). In every city with people, other businesses' use of a good now
+  follows the population (use per person recorded when the city gets people; `GoodsDynamics.FollowPopulation`); before
+  it stayed fixed while people came and went. Goods get `businessUsePerPerson` (any stage). In the sandbox a city is
+  its population, its zoning (the caps) and its companies: empty boxes are worked out (use = people x use per person +
+  its factories' inputs; capacity = companies x capacity per company; output on day 0 = what its workers can staff).
+  Typed figures still work (older maps, the examples, the API); a top-bar button converts a map, keeping the old one
+  under "Previous map". Simulator and closed-city estimates only: the loaded city's use is the game's own.
+- **Demand makes cities grow** (2026-12-06, the user: "I want this to be like the game, if there's demand, the city
+  grows"). Before, a factory opened only where idle workers already lived, a city never started an industry it did not
+  have, companies short of workers counted as idle and closed, and closed cities' industry ignored the region's orders.
+  Now: new companies need workers who could come (unemployed plus room for newcomers in free and zoned homes, less jobs
+  already open; `PeopleDynamics.WorkforceCompanies`), as CS2's demand has a workforce factor; growth is at least
+  `economy.minCompanyGrowth` (0.2) companies a period at full demand; a city starts an industrial or office industry
+  for a good it uses and nobody in it makes, on free land of the zone (`StartIndustries`; never an extractor, which
+  needs a resource); closures count only idle companies out of what is staffed; closed cities' industry counts the
+  region's orders (`economy.regionalOrdersCount`, true). Zoning caps everything. The loaded city (the stand-in) gets
+  the same rules with local demand only, as CS2 has. The open question on raising the loaded city's industrial demand
+  for the region's orders (V-21) is unchanged.
+  Found while checking it on the user's map: (1) jobs were counted at what factories made, so an understaffed mill
+  showed no open jobs and drew nobody in; jobs are now workplaces, counted at what a factory would make with all its
+  workers (`IndustryState.WantedOutput`), as CS2's free workplaces drive residential demand; (2) an understaffed
+  factory's output was anchored at what it made on day 0, so it never rose as workers came; its anchor is now what it
+  would make fully staffed (`GoodsDynamics.AnchorToStaff`); (3) newcomers from abroad and movers between cities filled
+  free homes group by group in id order, so a city short of skilled workers filled up with basic ones; free homes are
+  now shared in proportion to each group's movers; (4) companies count as idle by what they would make fully staffed
+  (short of buyers), never for lack of workers. On the user's map, City 4 with homes zoned for 15,000 grows from 6,000
+  to 15,000 in 300 days and its steel from 2,250 to 5,640 a day; City 8 fills its zoning (7,560) and stops.
+  1,800 tests pass (was 1,790).
 
 **Still ruled out:**
 - shipping actual goods between saves;

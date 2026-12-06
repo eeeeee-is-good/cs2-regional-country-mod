@@ -27,6 +27,11 @@ namespace Regions.Contracts
         /// had at the start; it then follows spending per person and price, as household use does. Finished goods and
         /// services only; 0 = none.</summary>
         public double HouseholdUsePerPerson { get; set; }
+        /// <summary>Use per resident per day by businesses the model does not simulate (construction, workshops, small
+        /// firms), any stage. The sandbox works out a city's use of every good from its population with this and
+        /// HouseholdUsePerPerson, plus its own factories' inputs. In every city with people, business use then follows the
+        /// population (GoodsDynamics.FollowPopulation). 0 = none.</summary>
+        public double BusinessUsePerPerson { get; set; }
         /// <summary>Nothing physical moves (step 9d: office services; CS2 1.7.0f1 V-41: weightless goods have no stock, no
         /// truck and no path). Traded between cities and with the world with no freight and no congestion, in any mode
         /// (Modes is ignored), and it adds nothing to a link or world connection. Tariffs still apply.</summary>
@@ -99,6 +104,14 @@ namespace Regions.Contracts
         public double EntryUtilisation { get; set; } = 0.8;
         /// <summary>Most new companies per period, as a share of the existing ones.</summary>
         public double CompanyGrowth { get; set; } = 0.02;
+        /// <summary>Most new companies per period at full demand, at least, however few the industry has (a city's first
+        /// companies of an industry open at this rate too). Like the game, where a lot fills soon after demand appears.
+        /// 0 = only CompanyGrowth, and a city never starts an industry it does not have.</summary>
+        public double MinCompanyGrowth { get; set; } = 0.2;
+        /// <summary>A closed city's industry grows for what the region's other cities buy from it as well as for its own
+        /// use (offices always do: nothing has to travel). false = its own use only, as CS2 itself does for the loaded
+        /// city (IndustrialDemandSystem counts local demand only).</summary>
+        public bool RegionalOrdersCount { get; set; } = true;
         /// <summary>Below this utilisation, companies close; demand is negative when they are asked for less than this
         /// share of their capacity (-100 at nothing).</summary>
         public double ExitUtilisation { get; set; } = 0.6;

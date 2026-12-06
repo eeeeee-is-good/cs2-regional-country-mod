@@ -22,6 +22,10 @@ namespace Regions.Mod
         /// <summary>What its inputs cost per unit made at the start: output follows changes from it.</summary>
         public double? ReferenceInputCost { get; set; }
         public double Output { get; set; }
+        /// <summary>What it would make this period with all the workers it needs (Step: everything but staffing caps it).
+        /// Its jobs are counted at this, so jobs it cannot fill show as open jobs, which draw people in (as a building's
+        /// free workplaces do in CS2). null = not yet worked out (Output is used).</summary>
+        public double? WantedOutput { get; set; }
 
         public double Capacity => Companies * CapacityPerCompany;
     }
@@ -31,8 +35,12 @@ namespace Regions.Mod
     public sealed class GoodUse
     {
         public string Good { get; set; } = "";
-        /// <summary>Use by businesses the model does not simulate; fixed apart from changes made during play.</summary>
+        /// <summary>Use by businesses the model does not simulate. In a city with people it follows the population
+        /// (GoodsDynamics.FollowPopulation); without people it is fixed. Changes made during play scale it.</summary>
         public double BusinessUse { get; set; }
+        /// <summary>The population BusinessUse was last set for (GoodsDynamics.FollowPopulation): when the population
+        /// changes, business use changes in proportion. null = not yet set, or the city has no people.</summary>
+        public double? BusinessUsePopulation { get; set; }
         /// <summary>Use by the city's own industries as an input (settings: industries' inputsPerUnit).</summary>
         public double ChainUse { get; set; }
         /// <summary>Household use at the reference price, scaled by spending power.</summary>
@@ -106,7 +114,7 @@ namespace Regions.Mod
             foreach (var ind in city.Industries.Values)
             {
                 var capacity = ind.Capacity;
-                if (capacity <= 0) { ind.Output = 0; continue; }
+                if (capacity <= 0) { ind.Output = 0; ind.WantedOutput = 0; continue; }
                 var basePrice = ProducerPrice(ind.Good);
                 var inputs = settings.Industries.FirstOrDefault(i => i.Id == ind.IndustryId)?.InputsPerUnit ?? new Dictionary<string, double>();
                 double wanted;
@@ -129,11 +137,12 @@ namespace Regions.Mod
                     wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(ratio, 1e-9), r.SupplyElasticity));
                     if (sellable?.Invoke(ind.Good) is double most) wanted = Math.Min(wanted, Math.Max(0, most));
                 }
-                // A factory needs workers: understaffed, it makes at most its staffed share of capacity.
-                wanted = Math.Min(wanted, capacity * StaffedShare(city, settings, ind));
                 // An input no offer can bring in is limited to what the city makes of it itself.
                 foreach (var kv in inputs.Where(kv => kv.Value > 0 && buy(kv.Key) == null))
                     wanted = Math.Min(wanted, city.Output(kv.Key) / kv.Value);
+                ind.WantedOutput = Math.Max(0, wanted);
+                // A factory needs workers: understaffed, it makes at most its staffed share of capacity.
+                wanted = Math.Min(wanted, capacity * StaffedShare(city, settings, ind));
                 var move = r.Adjustment * (wanted - ind.Output);
                 var cap = r.MaxOutputStep * capacity;
                 ind.Output = Math.Max(0, Math.Min(capacity, ind.Output + Math.Max(-cap, Math.Min(cap, move))));
@@ -197,6 +206,21 @@ namespace Regions.Mod
         }
 
         /// <summary>
+        /// For a city just given people: an industry that cannot be staffed reported what its workers make, but would make
+        /// more with more workers, up to its capacity. Its supply anchor (BaseOutput, what it makes at the producer price)
+        /// is raised to what it would make fully staffed, so its output rises as workers arrive. Shops follow sales instead.
+        /// </summary>
+        public static void AnchorToStaff(CityModel city, ModelParameters settings)
+        {
+            foreach (var ind in city.Industries.Values)
+            {
+                if (CityModel.ZoneOf(settings, ind.IndustryId) == ZoneType.Commercial || ind.Capacity <= 0) continue;
+                var share = StaffedShare(city, settings, ind);
+                if (share > 0 && share < 1) ind.BaseOutput = Math.Min(ind.Capacity, Math.Max(ind.BaseOutput, ind.BaseOutput / share));
+            }
+        }
+
+        /// <summary>
         /// Who uses a good in a city that is being set up, by the good's stage (step 9c). Of the use the city reported, its
         /// own factories' inputs (chain use) come first.
         ///   - Stage not set: the rest is split between businesses and households (economy.businessShareOfUse), as before.
@@ -248,6 +272,24 @@ namespace Regions.Mod
                     return f?.Stage == GoodStage.Finished ? u.HouseholdUse * f.ProducerPrice : 0;
                 });
                 use.RetailUse = value * good.RetailShare / good.ProducerPrice;
+            }
+        }
+
+        /// <summary>
+        /// Ties other businesses' use of each good to the population: the first time (a city just given people, or one from
+        /// a file saved before this rule) it records the population; after that business use changes in proportion to it
+        /// (so a change made during play, a boom or a recession, stays as a share per person).
+        /// Households already follow it (their use follows spending, which follows the people and their jobs), and the
+        /// city's factories' inputs follow their output, which their workers cap (StaffedShare). Nothing without people.
+        /// </summary>
+        public static void FollowPopulation(CityModel city)
+        {
+            if (city.People.Count == 0) return;
+            var population = city.TotalPopulation();
+            foreach (var use in city.Uses.Values)
+            {
+                if (use.BusinessUsePopulation is double before && before > 0) use.BusinessUse *= population / before;
+                use.BusinessUsePopulation = population > 0 ? population : (double?)null;
             }
         }
 

@@ -218,7 +218,9 @@ namespace Regions.Mod
                     group.ServiceJobs = services; group.ShopJobs = shops;
                 }
                 city.InitialSpending = PeopleDynamics.Spending(city, settings);
+                GoodsDynamics.AnchorToStaff(city, settings);
                 city.Demand = PeopleDynamics.Demand(city, settings);
+                GoodsDynamics.FollowPopulation(city);
             }
             else GoodsDynamics.SetUpHouseholdUse(city, settings);
             return city;
@@ -236,11 +238,11 @@ namespace Regions.Mod
             Industries = new SortedDictionary<string, IndustryState>(Industries.ToDictionary(kv => kv.Key, kv => new IndustryState
             {
                 IndustryId = kv.Value.IndustryId, Good = kv.Value.Good, Companies = kv.Value.Companies, CapacityPerCompany = kv.Value.CapacityPerCompany,
-                Space = kv.Value.Space, BaseOutput = kv.Value.BaseOutput, Output = kv.Value.Output, ReferenceInputCost = kv.Value.ReferenceInputCost,
+                Space = kv.Value.Space, BaseOutput = kv.Value.BaseOutput, Output = kv.Value.Output, WantedOutput = kv.Value.WantedOutput, ReferenceInputCost = kv.Value.ReferenceInputCost,
             }), StringComparer.Ordinal),
             Uses = new SortedDictionary<string, GoodUse>(Uses.ToDictionary(kv => kv.Key, kv => new GoodUse
             {
-                Good = kv.Value.Good, BusinessUse = kv.Value.BusinessUse, ChainUse = kv.Value.ChainUse, HouseholdBaseUse = kv.Value.HouseholdBaseUse,
+                Good = kv.Value.Good, BusinessUse = kv.Value.BusinessUse, BusinessUsePopulation = kv.Value.BusinessUsePopulation, ChainUse = kv.Value.ChainUse, HouseholdBaseUse = kv.Value.HouseholdBaseUse,
                 InitialHouseholdUse = kv.Value.InitialHouseholdUse, HouseholdUse = kv.Value.HouseholdUse, ReferencePrice = kv.Value.ReferencePrice,
                 RetailUse = kv.Value.RetailUse, VisitorSpending = kv.Value.VisitorSpending, SpendingAway = kv.Value.SpendingAway,
             }), StringComparer.Ordinal),
@@ -302,11 +304,13 @@ namespace Regions.Mod
                     };
                 }).ToList();
             if (settings == null) return figures;
-            // Shops (and any commercial or office industry) set up by the model, not listed in the template: reported in
-            // full, so a save keeps them.
-            var added = Industries.Values
-                .Where(i => CityModel.ZoneOf(settings, i.IndustryId) is ZoneType.Commercial or ZoneType.Office)
-                .Select(i => i.Good).Distinct().Where(g => figures.All(r => r.ResourceId != g))
+            // Industries the model set up or started (shops, offices, an industry a city started for its own demand) and the
+            // inputs of the city's industries, not listed in the template: reported in full, so a save keeps them and the
+            // region can supply the inputs.
+            var inputs = Industries.Values.Where(i => i.Companies > 0)
+                .SelectMany(i => settings.Industries.FirstOrDefault(d => d.Id == i.IndustryId)?.InputsPerUnit.Keys ?? Enumerable.Empty<string>());
+            var added = Industries.Values.Where(i => i.Companies > 0).Select(i => i.Good).Concat(inputs.Where(g => Uses.ContainsKey(g)))
+                .Distinct().Where(g => figures.All(r => r.ResourceId != g))
                 .OrderBy(g => g, StringComparer.Ordinal)
                 .Select(g => new ResourceObservation
                 {

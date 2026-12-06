@@ -94,7 +94,8 @@
   <div class="spacer"></div>
   <label class="sub" title="Which good the map and panels show">Showing <select id="good"></select></label>
   <select id="scenario" title="Load an example region"></select>
-  <button id="previous" title="Swap back to the map you had before the last example or import" hidden>Previous map</button>
+  <button id="tie" title="Replace typed output, use and capacity with figures worked out from each city's people (the map you have now is kept: Previous map)" hidden>Tie everything to population</button>
+  <button id="previous" title="Swap back to the map you had before the last example, import or conversion" hidden>Previous map</button>
   <button id="export" title="Download this region as a file">Export</button>
   <button id="import" title="Load a region file">Import</button>
   <input id="importFile" type="file" accept=".json,application/json" hidden>
@@ -223,6 +224,9 @@ const goodDef = () => model?.settings?.goods?.find(g => g.id === good) || null;
 const GName = () => goodDef()?.name || good || "Goods";
 const gName = () => GName().toLowerCase();
 const figs = c => c?.goods?.[good] || null;
+/** A city's figure for a good on day 0: what the map gives, else what the server worked out from its population
+ *  (analysis: capacity from companies, output from its workers, use from its people and factories). */
+const figure = (c, g, key) => c?.goods?.[g]?.[key] ?? analysis?.cities?.[c?.id]?.[g]?.[key === "inputUse" ? "use" : key] ?? null;
 const num = n => n == null || isNaN(n) ? "–" : Math.round(n).toLocaleString("en-US");
 /** People in a city by the map: its own figure, or the people groups' defaults. */
 const defaultPopulation = () => (model?.settings?.peopleGroups || []).reduce((t, g) => t + (g.defaultPopulation || 0), 0);
@@ -239,7 +243,7 @@ function industryWorkers(c) {
   let total = 0, top = null;
   for (const [g, f] of Object.entries(c.goods || {})) {
     for (const ind of model.settings.industries.filter(i => i.good === g)) {
-      const n = (f.output || 0) * Object.values(ind.jobsPerUnit || {}).reduce((t, j) => t + j, 0);
+      const n = (figure(c, g, "output") || 0) * Object.values(ind.jobsPerUnit || {}).reduce((t, j) => t + j, 0);
       total += n;
       if (!top || n > top.n) top = { name: ind.name || ind.id, n };
     }
@@ -249,7 +253,7 @@ function industryWorkers(c) {
 function cityWarning(c) {
   const { total, top } = industryWorkers(c), people = mapPopulation(c);
   if (!top || total <= 1.5 * people) return "";
-  const who = Object.keys(c.goods || {}).filter(g => model.settings.industries.some(i => i.good === g && (c.goods[g].output || 0) > 0)).length > 1
+  const who = Object.keys(c.goods || {}).filter(g => model.settings.industries.some(i => i.good === g && (figure(c, g, "output") || 0) > 0)).length > 1
     ? `Its industries need about ${num(total)} workers` : `${top.name} needs about ${num(total)} workers`;
   return `${who}; ${c.name} has ${num(people)} people. It will draw people in if homes can be built (zoned land), or make less and shrink.`;
 }
@@ -280,7 +284,25 @@ function cityEstimateNow(id) {
   const e = analysis?.estimates?.[id];
   return e ? { source: "day 0, from the map", ...e } : null;
 }
+/** The figures the server works out (empty boxes): shown as placeholders and in words, refreshed with each analysis. */
+function renderCityFigures() {
+  const c = selected?.kind === "city" ? city(selected.id) : null, el = $("cityFigures");
+  if (!c || !el) return;
+  const a = analysis?.cities?.[c.id]?.[good], e = analysis?.estimates?.[c.id];
+  const hint = (f, text) => { const i = $("editor").querySelector(`[data-f="${f}"]`); if (i) i.placeholder = text; };
+  hint("companies", a?.companies != null ? `from capacity (${num(a.companies)})` : "from capacity");
+  hint("capacity", a?.capacity != null ? `from companies (${num(a.capacity)})` : "from companies");
+  hint("output", a?.output != null ? `from its workers (${num(a.output)})` : "from its workers");
+  hint("inputUse", a?.use != null ? `from its people (${num(a.use)})` : "from its people");
+  hint("zonedHomes", e ? `default (${num(e.zonedHomes)})` : "default");
+  hint("homes", e ? `default (${num(e.homes)})` : "default");
+  for (const [z] of ZONES) { const i = $("editor").querySelector(`[data-zone="${z}"]`); if (i) i.placeholder = e?.zoned?.[z] != null ? `default (${fmt(e.zoned[z], 1)})` : "default"; }
+  const d = goodDef(), perPerson = (d?.householdUsePerPerson || 0) + (d?.businessUsePerPerson || 0);
+  el.textContent = a?.use == null && a?.output == null ? `${c.name} does not use ${gName()}: no use per person is set for it (settings, goods), and no factory here needs it.`
+    : `Day 0: makes ${num(a?.output)} a day, uses ${num(a?.use)}. Empty boxes are worked out: capacity from companies, output from the workers ${c.name} has, use from its people (${fmt(perPerson, 3)} per person, settings: goods) plus what its own factories use. During play everything follows the population. Type a number only to fix one.`;
+}
 function renderCityEstimate() {
+  renderCityFigures();
   const el = $("cityEstimate");
   if (!el || selected?.kind !== "city") return;
   const e = cityEstimateNow(selected.id);
@@ -294,7 +316,7 @@ function renderCityEstimate() {
   };
   const d = e.demand;
   el.innerHTML = `<h3 style="margin-top:10px">Demand per zone <span class="forecast-tag">ESTIMATE</span></h3>
-    <div class="small muted">${esc(e.source)}. -100 to 100, like the game's bars, worked out from what drives growth here (open jobs and free homes; residents' spending against the shops; local demand for the city's goods; office demand where graduates are free). The game's own bars can differ; the mod only reads them, never sets them.</div>
+    <div class="small muted">${esc(e.source)}. -100 to 100, like the game's bars, worked out from what drives growth here (open jobs and free homes; residents' spending against the shops; demand for the city's goods, and for goods it uses but nobody here makes where it has free land; industry and offices only as far as workers could come: its unemployed and room for newcomers on land zoned for homes). Where a bar is positive and there is zoned land free, it grows. The game's own bars can differ; the mod only reads them, never sets them.</div>
     ${bar("Residential", d.residential)}${bar("Commercial", d.commercial)}${bar("Industrial", d.industrial)}${bar("Office", d.office)}
     <table style="margin-top:6px"><tr><th>Land</th><th>Zoned</th><th>Built</th></tr>
       <tr><td>Homes (people)</td><td>${num(e.zonedHomes)}</td><td>${num(e.homes)}</td></tr>
@@ -352,6 +374,7 @@ async function analyze() {
 let analyzeTimer = 0;
 function changed() {
   renderMap();
+  renderTie();
   clearTimeout(analyzeTimer);
   analyzeTimer = setTimeout(analyze, 120);
 }
@@ -367,7 +390,7 @@ function migrate(m) {
         for (const [f, d] of Object.entries(v)) if (!(f in m.settings[k])) m.settings[k][f] = d;
     }
     // Goods saved before step 9c have no stage, per-person use or export price: they keep behaving as before.
-    for (const g of m.settings.goods || []) { if (!("stage" in g)) g.stage = null; if (!("householdUsePerPerson" in g)) g.householdUsePerPerson = 0; if (!("exportPrice" in g)) g.exportPrice = null; }
+    for (const g of m.settings.goods || []) { if (!("stage" in g)) g.stage = null; if (!("householdUsePerPerson" in g)) g.householdUsePerPerson = 0; if (!("exportPrice" in g)) g.exportPrice = null; if (!("businessUsePerPerson" in g)) g.businessUsePerPerson = 0; }
     // Step 9d: goods may be weightless (office services) or local (the shops' services); industries have a zone. Maps saved
     // before keep behaving as before: no shops unless their settings have them, every industry industrial.
     for (const g of m.settings.goods || []) { if (!("weightless" in g)) g.weightless = false; if (!("local" in g)) g.local = false; if (!("retailShare" in g)) g.retailShare = 0; }
@@ -505,7 +528,10 @@ function routePoints(destId) {
   return pts.every(Boolean) ? { pts, world: offer.originKind === "World", links: offer.path } : null;
 }
 
-function hasSurplus(c) { const f = figs(c); return !!(f && f.output != null && f.output > 0 && (f.inputUse == null || f.output > f.inputUse)); }
+function hasSurplus(c) {
+  const output = figure(c, good, "output"), use = figure(c, good, "inputUse");
+  return !!(output != null && output > 0 && (use == null || output > use));
+}
 
 function renderMap() {
   if (!model) return;
@@ -731,19 +757,22 @@ function renderEditor() {
     const others = Object.keys(c.goods || {}).filter(g => g !== good);
     el.innerHTML = `<h2>City</h2>
       <label class="field"><span>Name</span><input data-f="name" value="${esc(c.name)}"></label>
-      <label class="check"><input type="checkbox" data-f="hasGood" ${st ? "checked" : ""}> Makes or uses ${esc(gName())}</label>
-      ${st ? `
-        <label class="field"><span>Output per day</span><input type="number" min="0" data-f="output" value="${st.output ?? ""}" placeholder="unknown"></label>
-        <label class="field"><span>Used locally per day</span><input type="number" min="0" data-f="inputUse" value="${st.inputUse ?? ""}" placeholder="unknown"></label>
-        <label class="field"><span>Capacity per day</span><input type="number" min="0" data-f="capacity" value="${st.capacity ?? ""}" placeholder="unknown"></label>
-        <label class="field"><span>Companies</span><input type="number" min="0" step="1" data-f="companies" value="${st.companies ?? ""}" placeholder="from capacity"></label>
-        <div class="small muted">Leave a box empty if it is unknown. Unknown is never treated as zero: a city whose output or use is unknown does not sell.</div>` : ""}
-      ${others.length ? `<div class="small muted">Also reports: ${others.map(esc).join(", ")}. Pick a good at the top to edit it.</div>` : ""}
+      <h3 style="margin-top:10px">People</h3>
       <label class="field"><span>Population</span><input type="number" min="0" step="100" data-f="population" value="${c.population ?? ""}" placeholder="default (${num(defaultPopulation())})"></label>
-      <label class="field"><span>Homes (people)</span><input type="number" min="0" step="100" data-f="homes" value="${c.homes ?? ""}" placeholder="default"></label>
-      <label class="field"><span>Zoned for homes (people)</span><input type="number" min="0" step="100" data-f="zonedHomes" value="${c.zonedHomes ?? ""}" placeholder="default"></label>
-      <div class="small muted" style="margin-top:6px">Land zoned for companies, in company slots (empty = what is built x ${fmt(model.settings.economy.initialSpaceRatio, 1)}; extractors x ${fmt(model.settings.economy.initialExtractionLandRatio ?? 1, 1)}):</div>
-      ${ZONES.map(([z, label]) => `<label class="field"><span>${label}</span><input type="number" min="0" step="1" data-zone="${z}" value="${c.zoned?.[z] ?? ""}" placeholder="default"></label>`).join("")}
+      <label class="field"><span>Homes built (people)</span><input type="number" min="0" step="100" data-f="homes" value="${c.homes ?? ""}" placeholder="default"></label>
+      <h3 style="margin-top:10px">Zoning: the most that can be built</h3>
+      <label class="field"><span>Homes (people)</span><input type="number" min="0" step="100" data-f="zonedHomes" value="${c.zonedHomes ?? ""}" placeholder="default"></label>
+      ${ZONES.map(([z, label]) => `<label class="field"><span>${label} (companies)</span><input type="number" min="0" step="1" data-zone="${z}" value="${c.zoned?.[z] ?? ""}" placeholder="default"></label>`).join("")}
+      <div class="small muted">Homes and companies grow into what is zoned when there is demand, and stop at it. Zoning less never demolishes anything. Empty = what is built x ${fmt(model.settings.people.zonedHousingRatio, 1)} for homes, x ${fmt(model.settings.economy.initialSpaceRatio, 1)} for companies (extractors x ${fmt(model.settings.economy.initialExtractionLandRatio ?? 1, 1)}).</div>
+      <h3 style="margin-top:10px">${esc(gName())}</h3>
+      <label class="check"><input type="checkbox" data-f="hasGood" ${st ? "checked" : ""}> Has companies making ${esc(gName())}</label>
+      ${st ? `
+        <label class="field"><span>Companies</span><input type="number" min="0" step="1" data-f="companies" value="${st.companies ?? ""}" placeholder="from capacity"></label>
+        <label class="field"><span>Capacity per day</span><input type="number" min="0" data-f="capacity" value="${st.capacity ?? ""}" placeholder="from companies"></label>
+        <label class="field"><span>Output per day</span><input type="number" min="0" data-f="output" value="${st.output ?? ""}" placeholder="from its workers"></label>` : ""}
+      <label class="field"><span>Used per day</span><input type="number" min="0" data-f="inputUse" value="${st?.inputUse ?? ""}" placeholder="from its people" ${st ? "" : "disabled"}></label>
+      <div class="small muted" id="cityFigures"></div>
+      ${others.length ? `<div class="small muted">Also has: ${others.map(esc).join(", ")}. Pick a good at the top to edit it.</div>` : ""}
       <div id="cityEstimate"></div>
       <div class="stale-run" id="cityWarn">${esc(cityWarning(c))}</div>
       <label class="check"><input type="checkbox" data-f="hasWorld" ${c.worldGatewayKm != null ? "checked" : ""}> Connected to the world market</label>
@@ -778,7 +807,13 @@ $("editor").addEventListener("input", e => {
   if (selected.kind === "city") {
     const c = city(selected.id);
     if (f === "name") c.name = e.target.value;
-    else if (f === "hasGood") { if (e.target.checked) c.goods[good] = { output: 0, inputUse: 0, capacity: null, companies: null }; else delete c.goods[good]; renderEditor(); }
+    else if (f === "hasGood") {
+      // New figures are worked out from the city's people: companies only (capacity, output and use follow).
+      const ind = model.settings.industries.find(i => i.good === good);
+      if (e.target.checked) c.goods[good] = { output: null, inputUse: null, capacity: null, companies: ind ? 1 : null };
+      else delete c.goods[good];
+      renderEditor();
+    }
     else if (f === "hasWorld") { c.worldGatewayKm = e.target.checked ? 100 : null; renderEditor(); }
     else if (f === "worldKm") c.worldGatewayKm = numOrNull(e.target.value) ?? 0;
     else if (f === "worldCapacity") c.worldCapacityPerDay = numOrNull(e.target.value);
@@ -946,6 +981,7 @@ const FIELD_LABELS = {
   id: "Id", name: "Name", producerPrice: "Producer price", worldPrice: "World price", modes: "Can travel by",
   priceSensitivity: "Household price sensitivity (0 = none)", good: "Makes", capacityPerCompany: "Capacity per company, per day",
   stage: "Stage (people buy finished goods and services only)", householdUsePerPerson: "Household use per person per day (finished goods, services)",
+  businessUsePerPerson: "Other businesses' use per person per day (construction, workshops; any good)",
   weightless: "Weightless: no freight, no traffic, any mode (office services)", local: "Local: sold only where it is made, never traded (shops)",
   retailShare: "Shops' work selling finished goods, share of their value (shops' services only)",
   zone: "Zone its companies need", initialShopUtilisation: "Shops a city gets at the start: this busy",
@@ -960,7 +996,8 @@ const FIELD_LABELS = {
   supplyElasticity: "How strongly output follows the selling price", adjustment: "Share of the gap closed each period",
   maxOutputStep: "Largest output change per period (share of capacity)", businessShareOfUse: "Share of use that is businesses (the rest is households)",
   entryPremium: "(no effect since step 9d: companies open for demand, not a selling premium)", entryUtilisation: "Demand is positive when companies are asked for more than this share of capacity",
-  companyGrowth: "Most new companies per period (share)", exitUtilisation: "Companies close when less busy than this",
+  companyGrowth: "Most new companies per period (share)", minCompanyGrowth: "New companies per period at full demand, at least (also a city's first ones of an industry; 0 = never start one)",
+  regionalOrdersCount: "Closed cities' industry grows for the region's orders too (off = own use only, as in the game)", exitUtilisation: "Companies close when less busy than this",
   companyShrink: "Most closures per period (share)", initialSpaceRatio: "Zoned land at the start (each zone), as a multiple of the companies",
   initialEmploymentRate: "Share employed at the start", initialHousingRatio: "Homes at the start, per person",
   minLocalJobShare: "Local jobs (city services, shops, others) per person, at least", zonedHousingRatio: "Land zoned for homes at the start, per home",
@@ -999,7 +1036,7 @@ function uniqueId(prefix, list) {
 }
 
 const TEMPLATES = {
-  goods: () => ({ id: uniqueId("good", model.settings.goods), name: "New good", producerPrice: 100, worldPrice: 130, exportPrice: null, modes: ["Road", "Rail", "Ship"], priceSensitivity: 0.8, stage: null, householdUsePerPerson: 0, weightless: false, local: false, retailShare: 0 }),
+  goods: () => ({ id: uniqueId("good", model.settings.goods), name: "New good", producerPrice: 100, worldPrice: 130, exportPrice: null, modes: ["Road", "Rail", "Ship"], priceSensitivity: 0.8, stage: null, householdUsePerPerson: 0, businessUsePerPerson: 0, weightless: false, local: false, retailShare: 0 }),
   industries: () => ({
     id: uniqueId("industry", model.settings.industries), name: "New industry", good: good ?? model.settings.goods[0]?.id ?? "",
     capacityPerCompany: 300, jobsPerUnit: Object.fromEntries(model.settings.peopleGroups.map(g => [g.id, 0.5])), inputsPerUnit: {}, zone: "Industrial",
@@ -1371,6 +1408,39 @@ function renderPrevious() {
   let has = false; try { has = !!localStorage.getItem(PREVIOUS_KEY); } catch { /* storage unavailable */ }
   $("previous").hidden = !has;
 }
+/** Figures typed into the map (older maps, examples): a typed figure stays fixed on day 0 instead of coming from people. */
+const typedFigures = m => (m?.cities || []).some(c => Object.values(c.goods || {}).some(f => f.output != null || f.inputUse != null || f.capacity != null));
+function renderTie() { $("tie").hidden = !typedFigures(model); }
+/**
+ * The same map with every city's figures tied to its people: typed capacity or output becomes companies (capacity / the
+ * industry's capacity per company), and typed use is dropped. A good with no use per person gets one from the map: the
+ * region's typed use, less what its factories use, over the region's people, so the region uses about as much as before
+ * (each city now in proportion to its people: set their populations to tell big cities from small ones).
+ */
+function tieToPopulation(m) {
+  const t = JSON.parse(JSON.stringify(m)), s = t.settings;
+  const people = t.cities.reduce((sum, c) => sum + (c.population ?? s.peopleGroups.reduce((x, g) => x + (g.defaultPopulation || 0), 0)), 0);
+  const maker = id => s.industries.find(i => i.good === id);
+  for (const g of s.goods) {
+    if ((g.householdUsePerPerson || 0) + (g.businessUsePerPerson || 0) > 0) continue;
+    let used = 0;
+    for (const c of t.cities) {
+      const chain = Object.entries(c.goods || {}).reduce((x, [id, f]) => x + (f.output || 0) * (maker(id)?.inputsPerUnit?.[g.id] || 0), 0);
+      used += Math.max(0, (c.goods?.[g.id]?.inputUse || 0) - chain);
+    }
+    if (used > 0 && people > 0) g.businessUsePerPerson = Math.round(used / people * 10000) / 10000;
+  }
+  for (const c of t.cities) for (const [id, f] of Object.entries(c.goods || {})) {
+    f.inputUse = null;
+    const ind = maker(id);
+    if (!(ind?.capacityPerCompany > 0)) continue;           // made by no industry: its typed output and capacity stay
+    const cap = f.capacity ?? f.output;
+    if (f.companies == null && cap > 0) f.companies = Math.max(1, Math.round(cap / ind.capacityPerCompany));
+    f.output = null; f.capacity = null;
+  }
+  return t;
+}
+$("tie").addEventListener("click", () => replaceModel(tieToPopulation(model)));
 function replaceModel(m) {
   try { localStorage.setItem(PREVIOUS_KEY, JSON.stringify(model)); } catch { /* storage unavailable */ }
   setModel(m);

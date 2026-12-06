@@ -79,7 +79,8 @@ public class SupplyChainTests
         // through its margin, but is not capped: it still makes more than its city uses.
         (double Before, double After, double Sell, double Use) Run(double? exportPrice)
         {
-            var sim = Sim("corridor", s => s.Manifest.Parameters.Economy.ExitUtilisation = 0.7, people: true);
+            // Regional orders off (economy.regionalOrdersCount): growth for Carford's orders is not what this is about.
+            var sim = Sim("corridor", s => { s.Manifest.Parameters.Economy.ExitUtilisation = 0.7; s.Manifest.Parameters.Economy.RegionalOrdersCount = false; }, people: true);
             sim.Run(5);
             var before = sim.City("ironvale").Output("Steel");
             var steel = sim.Settings.Goods.Single(g => g.Id == "Steel");
@@ -91,7 +92,7 @@ public class SupplyChainTests
         }
         var usual = Run(null);
         Assert.Equal(100, usual.Sell, 6);
-        Assert.InRange(usual.After, 0.99 * usual.Before, 1.01 * usual.Before);
+        Assert.True(usual.After >= 0.99 * usual.Before && usual.After <= 1.01 * usual.Before, $"{usual.Before} -> {usual.After}");
         var cheap = Run(40);
         Assert.InRange(cheap.Sell, 40 + 1, 100 - 1);                        // between the export price and its usual price
         Assert.True(cheap.After < 0.95 * cheap.Before, $"output {cheap.Before} -> {cheap.After}");

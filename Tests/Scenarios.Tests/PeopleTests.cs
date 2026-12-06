@@ -80,12 +80,13 @@ public class PeopleTests
     }
 
     [Fact]
-    public void Local_demand_attracts_investment_but_a_neighbour_s_shortage_does_not()
+    public void With_regional_orders_off_a_neighbour_s_shortage_attracts_no_investment()
     {
         // Changed in step 9d. Before, Ironvale's mill grew when Carford's demand overloaded it (it sold at 106): investment
-        // followed the selling price. In CS2 (1.7.0f1) industry grows for local demand only (IndustrialDemandSystem), so a
-        // neighbour's shortage leaves it as it is: Ironvale itself uses 700 of its 1200 a day.
-        var sim = Sim("G03");                                              // Ironvale overloaded: sells at 106
+        // followed the selling price. In CS2 (1.7.0f1) industry grows for local demand only (IndustrialDemandSystem), so
+        // with economy.regionalOrdersCount off a neighbour's shortage leaves it as it is: Ironvale itself uses 700 of its
+        // 1200 a day.
+        var sim = Sim("G03", s => s.Manifest.Parameters.Economy.RegionalOrdersCount = false);   // Ironvale overloaded: sells at 106
         var mill = sim.Industry("ironvale");
         var startCapacity = mill.Capacity;
         sim.Run(60);
@@ -97,6 +98,20 @@ public class PeopleTests
         sim = Sim("G03");
         mill = sim.Industry("ironvale");
         sim.City("ironvale").Uses["Steel"].BusinessUse += 400;
+        sim.Run(60);
+        Assert.True(mill.Capacity > startCapacity, $"capacity {startCapacity} -> {mill.Capacity}");
+        var ironvale = sim.City("ironvale");
+        Assert.True(ironvale.BuiltLand(ZoneType.Industrial, sim.Settings) <= ironvale.ZonedLand(ZoneType.Industrial, sim.Settings) + 1e-9);
+    }
+
+    [Fact]
+    public void A_closed_city_s_industry_grows_for_its_neighbours_orders()
+    {
+        // The default (economy.regionalOrdersCount): Carford's orders count as demand for Ironvale's mill, so a shortage
+        // next door makes Ironvale grow, into its free industrial land, and the shortage eases.
+        var sim = Sim("G03");
+        var mill = sim.Industry("ironvale");
+        var startCapacity = mill.Capacity;
         sim.Run(60);
         Assert.True(mill.Capacity > startCapacity, $"capacity {startCapacity} -> {mill.Capacity}");
         var ironvale = sim.City("ironvale");

@@ -133,8 +133,11 @@ public class PopulationTests
         Assert.Equal(6300, town.Housing, 6);                       // no open jobs: nothing is built
         foreach (var g in town.People.Values) g.LocalJobsPerPerson += 0.1;   // a business park: open jobs
         var homes = new List<double>(); var people = new List<double>();
-        for (var i = 0; i < 1500; i++) { sim.Run(1); homes.Add(town.Housing); people.Add(town.TotalPopulation()); }
-        _out.WriteLine($"homes 6300 -> {homes[49]:F0} (day 50) -> {homes[^1]:F0}; people 6000 -> {people[49]:F0} -> {people[^1]:F0}");
+        // Newcomers use steel too (other businesses' use follows the population), so the mill grows with them and the
+        // town grows longer than it did when use stayed fixed: about 12,250 people after some 2,000 days, from 6,000.
+        const int Days = 3000;
+        for (var i = 0; i < Days; i++) { sim.Run(1); homes.Add(town.Housing); people.Add(town.TotalPopulation()); }
+        _out.WriteLine($"homes 6300 -> {homes[49]:F0} (day 50) -> {homes[^1]:F0}; people 6000 -> {people[49]:F0} -> {people[^1]:F0}; mill {sim.Industry("town").Companies:F2} companies, out {sim.Industry("town").Output:F0}, wanted {sim.Industry("town").WantedOutput:F0}, use {town.Use("Steel"):F0}, land {town.ZonedLand(ZoneType.Industrial, sim.Settings):F1}");
         Assert.True(homes[49] > 6300 && people[49] > 6000, "homes and people grow with the open jobs");
         Assert.True(homes.Zip(homes.Skip(1)).All(x => x.Second >= x.First - 1e-9), "homes never shrink");
         Assert.True(homes.Zip(homes.Skip(1)).All(x => x.Second - x.First <= sim.Settings.People.HousingGrowth * x.First + 1e-9), "at most HousingGrowth a period");
@@ -145,15 +148,20 @@ public class PopulationTests
         Assert.True(homes[^1] - homes[^51] < 0.001 * homes[^1], $"homes {homes[^51]} -> {homes[^1]}");
         Assert.True(Math.Abs(people[^1] - people[^51]) < 0.001 * people[^1]);
         Assert.True(town.Vacancies() < 0.001 * people[^1], $"vacancies {town.Vacancies()}");
-        var expected = town.People.Values.Sum(g => Steel(town, sim.Settings, g) / (1 - Local(g) / g.Population));
+        // Shops count at their workplaces too (what they would sell with all their workers).
+        double ShopPlaces(GroupState g) => town.Industries.Values.Where(i => CityModel.ZoneOf(sim.Settings, i.IndustryId) == ZoneType.Commercial)
+            .Sum(i => Math.Max(i.Output, i.WantedOutput ?? i.Output) * PeopleDynamics.JobsPerUnit(sim.Settings, i.IndustryId, g.GroupId));
+        var expected = town.People.Values.Sum(g => Steel(town, sim.Settings, g) / (1 - (g.OtherJobs + g.ServiceJobs + ShopPlaces(g)) / g.Population));
+        _out.WriteLine($"expected {expected:F0}, people {people[^1]:F0}");
         Assert.Equal(expected, people[^1], 0.01 * expected);
     }
 
     /// <summary>A group's local jobs (step 9d): other local businesses, city services and shops.</summary>
     private static double Local(GroupState g) => g.OtherJobs + g.ServiceJobs + g.ShopJobs;
-    /// <summary>A group's jobs in industry (not shops).</summary>
+    /// <summary>A group's jobs in industry (not shops): its workplaces, at what each would make with all its workers.</summary>
     private static double Steel(CityModel c, ModelParameters p, GroupState g) =>
-        PeopleDynamics.IndustryJobs(c, p, g.GroupId) - PeopleDynamics.ShopJobs(c, p, g.GroupId);
+        c.Industries.Values.Where(i => CityModel.ZoneOf(p, i.IndustryId) != ZoneType.Commercial)
+            .Sum(i => Math.Max(i.Output, i.WantedOutput ?? i.Output) * PeopleDynamics.JobsPerUnit(p, i.IndustryId, g.GroupId));
 
     [Fact]
     public void Growth_stays_bounded_over_a_long_run()

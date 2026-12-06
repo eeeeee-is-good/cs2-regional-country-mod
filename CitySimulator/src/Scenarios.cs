@@ -112,6 +112,9 @@ namespace Regions.Simulator
         /// (7 offices) and Ironvale (3) make office services, 745.5 a day, exactly what the region uses: households 0.01
         /// per person and the factories' inputs (cars 0.4, steel and plastics 0.05, food 0.02 per unit). The offices work
         /// at under 80% of their capacity, so office demand starts at 0, and they can be staffed.
+        /// Each city's industrial land is what its factories use, with no free lots: with free industrial land a city would
+        /// start the industries it imports from (PeopleDynamics.StartIndustries), so the example would not stay balanced.
+        /// Zone industrial land ("Make a change now") to watch that happen.
         /// </summary>
         private static RegionScenario Chains()
         {
@@ -132,16 +135,20 @@ namespace Regions.Simulator
 
             // Households use food and cars per person (goods' householdUsePerPerson); a city reports the goods it uses, and
             // its reported use is its factories' inputs, then households, then other businesses (here: steel for building).
+            var land = new Dictionary<string, double>();
             SyntheticCity City(string id, double people, params (string Good, double Output, double Use, double? Capacity, int Companies)[] goods)
             {
                 var c = new SyntheticCity(id).Gate("oc-road", TransportMode.Road).People(people, p.PeopleGroups);
                 if (id == "carford" || id == "ironvale") c.Gate("oc-rail", TransportMode.Rail);
                 if (id == "carford") c.Gate("oc-port", TransportMode.Road);
                 foreach (var g in goods) c.Resource(g.Good, g.Output, g.Use, g.Capacity, g.Companies);
+                var industrial = goods.Where(g => p.Industries.Any(i => i.Good == g.Good && i.Zone == ZoneType.Industrial)).Sum(g => g.Companies);
+                land[id] = industrial;
                 return c;
             }
             const string office = RegionDefaults.OfficeServices;
-            return s.Publish(
+            var cities = new[]
+            {
                 City("carford", 20000, ("Cars", 270, 100, 300, 6), ("Steel", 0, 580, null, 0), ("Plastics", 0, 270, null, 0), ("Food", 0, 1000, null, 0),
                      (office, 545, 308, 700, 7)),
                 City("greenfield", 8000, ("Grain", 2700, 0, 2800, 7), ("Food", 0, 400, null, 0), ("Cars", 0, 40, null, 0), (office, 0, 80, null, 0)),
@@ -149,7 +156,15 @@ namespace Regions.Simulator
                      (office, 200.5, 130, 260, 3)),
                 City("millbrook", 10000, ("Food", 2700, 500, 3000, 10), ("Grain", 0, 2700, null, 0), ("Cars", 0, 50, null, 0), (office, 0, 154, null, 0)),
                 City("petrolia", 6000, ("Oil", 405, 405, 480, 1), ("Plastics", 270, 0, 300, 1), ("Food", 0, 300, null, 0), ("Cars", 0, 30, null, 0),
-                     (office, 0, 73.5, null, 0)));
+                     (office, 0, 73.5, null, 0)),
+            };
+            foreach (var c in cities)
+            {
+                var snapshot = c.Capture();
+                snapshot.ZonedLand = new ZoneFigures { Industrial = land[c.CityId] };
+                s.Publish(snapshot);
+            }
+            return s;
         }
 
         private static RegionScenario Corridor()

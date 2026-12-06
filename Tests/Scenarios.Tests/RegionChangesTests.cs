@@ -80,7 +80,9 @@ public class RegionChangesTests
         Assert.Throws<InvalidOperationException>(() => play.RemoveCity("millbrook"));   // loaded: close it first
         play.Switch("carford");
         var before = EverythingOnTests.Accounted(play);
-        var leaving = play.Storage.ReadEstimate("millbrook")!.TotalPopulation();
+        // Its people, and what its catch-up still owed (the catch-up goes with it).
+        var leaving = play.Storage.ReadEstimate("millbrook")!.TotalPopulation()
+                      + (play.Clock.Outstanding.TryGetValue("millbrook", out var owed) ? owed.People.Values.Sum() : 0);
         play.RemoveCity("millbrook");
         Assert.Equal(before - leaving, EverythingOnTests.Accounted(play), 6);
         var region = play.Storage.ReadRegion();
@@ -123,10 +125,12 @@ public class RegionChangesTests
         Assert.Equal(before, EverythingOnTests.Accounted(play), 6);                // the gap is still to come, not lost
         var settings = play.Settings;
         var old = dayThirty.City;
+        // An industry the old save does not have (Ironvale started a car factory on its new industrial land) counts from 0.
+        double Old(string id) => old.Industries.TryGetValue(id, out var i) ? Math.Round(i.Companies) : 0;
         foreach (var kv in plan.CompaniesLeave)
-            Assert.True(kv.Value <= Math.Max(1, Math.Floor(settings.CatchUp.MaxCompanyShare * Math.Round(old.Industries[kv.Key].Companies))), $"{kv.Key}: {kv.Value}");
+            Assert.True(kv.Value <= Math.Max(1, Math.Floor(settings.CatchUp.MaxCompanyShare * Old(kv.Key))), $"{kv.Key}: {kv.Value}");
         foreach (var kv in plan.DemandTargets)
-            Assert.True(kv.Value - Math.Round(old.Industries[kv.Key].Companies) <= Math.Max(1, Math.Floor(settings.CatchUp.MaxCompanyShare * Math.Round(old.Industries[kv.Key].Companies))) + 1e-9);
+            Assert.True(kv.Value - Old(kv.Key) <= Math.Max(1, Math.Floor(settings.CatchUp.MaxCompanyShare * Old(kv.Key))) + 1e-9);
         foreach (var kv in plan.HouseholdsLeave.Concat(plan.NewcomersOwed))
             Assert.True(kv.Value <= settings.CatchUp.MaxHouseholdShare * old.People[kv.Key].Population + 1e-6, $"{kv.Key}: {kv.Value}");
         Assert.False(plan.IsEmpty());                                              // it was well behind: something happens

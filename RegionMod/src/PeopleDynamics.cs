@@ -41,9 +41,11 @@ namespace Regions.Mod
                 g.LocalJobsPerPerson = LocalJobsPerPerson(g.Population, IndustryJobs(city, settings, g.GroupId) - shops,
                                                           ServiceJobs(city, settings, g.GroupId), shops, null, settings.People);
             }
+            GoodsDynamics.AnchorToStaff(city, settings);
             Employment(city, settings);
             city.InitialSpending = Spending(city, settings);
             city.Demand = Demand(city, settings);
+            GoodsDynamics.FollowPopulation(city);
         }
 
         /// <summary>
@@ -108,6 +110,11 @@ namespace Regions.Mod
         public static double IndustryJobs(CityModel city, ModelParameters settings, string group) =>
             city.Industries.Values.Sum(i => i.Output * JobsPerUnit(settings, i.IndustryId, group));
 
+        /// <summary>A group's jobs in every industry at what each would make with all the workers it needs
+        /// (IndustryState.WantedOutput; today's output until that is worked out): the ones it cannot fill are open jobs.</summary>
+        public static double Workplaces(CityModel city, ModelParameters settings, string group) =>
+            city.Industries.Values.Sum(i => Math.Max(i.Output, i.WantedOutput ?? i.Output) * JobsPerUnit(settings, i.IndustryId, group));
+
         /// <summary>A group's jobs in shops (commercial industries) at today's output.</summary>
         public static double ShopJobs(CityModel city, ModelParameters settings, string group) =>
             city.Industries.Values.Where(i => CityModel.ZoneOf(settings, i.IndustryId) == ZoneType.Commercial)
@@ -143,7 +150,7 @@ namespace Regions.Mod
         public static double Spending(CityModel c, ModelParameters settings) =>
             c.People.Values.Sum(g => g.Employed + settings.People.UnemployedSpending * g.Unemployed);
 
-        /// <summary>Jobs from today's output (industries, offices, shops), city services and the other local jobs of today's
+        /// <summary>Jobs: workplaces in industries, offices and shops (Workplaces: what each would make fully staffed), city services and the other local jobs of today's
         /// population, and who in the city fills them. Resets commuting.</summary>
         public static void Employment(CityModel c, ModelParameters settings)
         {
@@ -152,7 +159,7 @@ namespace Regions.Mod
                 g.OtherJobs = g.LocalJobsPerPerson * g.Population;
                 g.ServiceJobs = ServiceJobs(c, settings, g.GroupId);
                 g.ShopJobs = ShopJobs(c, settings, g.GroupId);
-                g.Jobs = g.OtherJobs + g.ServiceJobs + IndustryJobs(c, settings, g.GroupId);
+                g.Jobs = g.OtherJobs + g.ServiceJobs + Workplaces(c, settings, g.GroupId);
                 g.Employed = Math.Min(g.Population, g.Jobs);
                 g.Unemployed = g.Population - g.Employed;
                 g.Vacancies = g.Jobs - g.Employed;
@@ -171,9 +178,15 @@ namespace Regions.Mod
         public static void Abroad(CityModel c, double immigrationRate, double emigrationThreshold, double emigrationRate,
                                   Func<string, double?>? limit = null, Func<string, double?>? leaveLimit = null)
         {
+            // The free homes are shared between the groups in proportion to the newcomers each wants (its open jobs): the
+            // first group in id order used to take them all, so a city short of skilled workers filled up with basic ones.
+            var wanted = c.People.Values.ToDictionary(g => g.GroupId, g => Math.Max(0, immigrationRate * g.Vacancies), StringComparer.Ordinal);
+            var totalWanted = wanted.Values.Sum();
+            var free = c.FreeHousing();
+            var share = totalWanted > free ? free / totalWanted : 1;
             foreach (var g in c.People.Values)
             {
-                var arrive = Math.Min(immigrationRate * g.Vacancies, c.FreeHousing());
+                var arrive = wanted[g.GroupId] * share;
                 if (limit?.Invoke(g.GroupId) is double most) arrive = Math.Min(arrive, Math.Max(0, most));
                 if (arrive > 0)
                 {
@@ -234,16 +247,21 @@ namespace Regions.Mod
             {
                 if (ind.Capacity <= 0 || ind.CapacityPerCompany <= 0) continue;
                 var zone = CityModel.ZoneOf(settings, ind.IndustryId);
-                var utilisation = ind.Output / ind.Capacity;
+                // How busy its companies are: what they would make with all their workers (WantedOutput) over capacity.
+                // Companies short of workers are not idle; companies short of buyers are.
+                var wantedOutput = Math.Max(ind.Output, ind.WantedOutput ?? ind.Output);
+                var utilisation = wantedOutput / ind.Capacity;
                 var demand = IndustryDemand(c, settings, ind, regionalSales);
                 var grow = demand is double d ? d > 0 : utilisation >= e.EntryUtilisation;
                 if (grow)
                 {
-                    // New companies need free land of their own zone and idle local workers to staff them. Shops are the
-                    // exception: they open where residents' spending is unserved and hire as people arrive (their jobs draw
-                    // newcomers in where homes can be built); until then they sell only what they can staff.
-                    var workers = zone == ZoneType.Commercial ? double.PositiveInfinity : IdleWorkerCompanies(c, settings, ind);
-                    var add = Math.Min(Math.Min(e.CompanyGrowth * ind.Companies * (demand ?? 1), workers), c.FreeLand(zone, settings));
+                    // New companies need free land of their own zone and workers who could staff them: the unemployed, and
+                    // people who could move into free homes or homes still to be built on land zoned for them (their jobs
+                    // draw those people in, as in the game). Shops are the exception: they open where residents' spending is
+                    // unserved and hire as people arrive; until then they sell only what they can staff.
+                    var workers = zone == ZoneType.Commercial ? double.PositiveInfinity : WorkforceCompanies(c, settings, ind);
+                    var rate = Math.Max(e.CompanyGrowth * ind.Companies, Math.Max(0, e.MinCompanyGrowth));
+                    var add = Math.Min(Math.Min(rate * (demand ?? 1), workers), c.FreeLand(zone, settings));
                     if (add > 0)
                     {
                         // New companies come with their output: the supply curve shifts out in proportion.
@@ -255,7 +273,7 @@ namespace Regions.Mod
                 {
                     // Idle companies close; production is untouched (closing idle capacity must not cut output, or output
                     // falls, utilisation falls and closures feed on themselves).
-                    var cut = Math.Min(e.CompanyShrink * ind.Companies, (ind.Capacity - ind.Output) / ind.CapacityPerCompany);
+                    var cut = Math.Min(e.CompanyShrink * ind.Companies, (ind.Capacity - wantedOutput) / ind.CapacityPerCompany);
                     if (cut > 0)
                     {
                         ind.Companies -= cut;
@@ -263,10 +281,64 @@ namespace Regions.Mod
                     }
                 }
             }
+            StartIndustries(c, settings);
             var spending = Spending(c, settings);
             foreach (var use in c.Uses.Values)
                 use.HouseholdBaseUse = use.InitialHouseholdUse * (c.InitialSpending > 0 ? spending / c.InitialSpending : 1);
+            GoodsDynamics.FollowPopulation(c);
             c.Demand = Demand(c, settings, regionalSales);
+        }
+
+        /// <summary>
+        /// A city starts an industry it does not have, as the game does when there is demand (industrial and office only:
+        /// extractors need a natural resource, and shops are set up from spending): where it uses a good nobody in it makes,
+        /// has free land of the industry's zone, and workers who could staff a company (WorkforceCompanies). At most
+        /// Economy.MinCompanyGrowth companies a period, and no more than its use needs; they then grow like any industry.
+        /// New companies start making nothing and ramp up (GoodsDynamics.Step). Industries in id order (deterministic).
+        /// </summary>
+        public static void StartIndustries(CityModel c, ModelParameters settings)
+        {
+            var e = settings.Economy;
+            if (!(e.MinCompanyGrowth > 0) || c.People.Count == 0) return;
+            foreach (var d in settings.Industries.Where(i => (i.Zone == ZoneType.Industrial || i.Zone == ZoneType.Office) && i.CapacityPerCompany > 0)
+                                                 .OrderBy(i => i.Id, StringComparer.Ordinal))
+            {
+                if (c.Industries.Values.Any(i => i.Good == d.Good && i.Companies > 0)) continue;
+                var asked = c.Use(d.Good);
+                var free = c.FreeLand(d.Zone, settings);
+                if (!(asked > 0) || !(free > 0)) continue;
+                var ind = c.Industries.TryGetValue(d.Id, out var old) ? old : new IndustryState { IndustryId = d.Id, Good = d.Good };
+                ind.CapacityPerCompany = d.CapacityPerCompany;
+                var add = Math.Min(Math.Min(e.MinCompanyGrowth, free), Math.Min(WorkforceCompanies(c, settings, ind), asked / d.CapacityPerCompany));
+                if (!(add > 1e-9)) continue;
+                ind.Companies = add;
+                ind.BaseOutput = add * d.CapacityPerCompany;   // what they would make selling at the producer price
+                ind.Output = 0;
+                ind.ReferenceInputCost = null;
+                c.Industries[d.Id] = ind;
+            }
+        }
+
+        /// <summary>
+        /// How many more companies of an industry the city could staff: the lowest, over the groups it employs, of the
+        /// workers it could have for them over its workers per company. Those are the group's unemployed, plus its share of
+        /// the people who could move in (free homes, and homes still to be built on land zoned for homes), less the jobs
+        /// already open. So a town with land zoned for homes can take factories whose jobs draw people in, and a town with
+        /// none cannot grow factories beyond its own people. Unlimited when it employs nobody.
+        /// </summary>
+        public static double WorkforceCompanies(CityModel c, ModelParameters settings, IndustryState ind)
+        {
+            var room = c.FreeHousing() + Math.Max(0, c.ZonedHomes - c.Housing);
+            var total = c.TotalPopulation();
+            var most = double.PositiveInfinity;
+            foreach (var g in c.People.Values)
+            {
+                var perCompany = JobsPerUnit(settings, ind.IndustryId, g.GroupId) * ind.CapacityPerCompany;
+                if (!(perCompany > 0)) continue;
+                var share = total > 0 ? g.Population / total : 0;
+                most = Math.Min(most, Math.Max(0, g.Unemployed + share * room - Math.Max(0, g.Vacancies)) / perCompany);
+            }
+            return most;
         }
 
         /// <summary>How many companies of an industry the city's idle workers can staff: the lowest, over the groups it
@@ -293,7 +365,8 @@ namespace Regions.Mod
         {
             var zone = CityModel.ZoneOf(settings, ind.IndustryId);
             if (zone == ZoneType.Extraction) return null;
-            var asked = c.Use(ind.Good) + (zone == ZoneType.Office && regionalSales != null ? Math.Max(0, regionalSales(ind.Good)) : 0);
+            var regional = zone == ZoneType.Office || zone == ZoneType.Industrial && settings.Economy.RegionalOrdersCount;
+            var asked = c.Use(ind.Good) + (regional && regionalSales != null ? Math.Max(0, regionalSales(ind.Good)) : 0);
             var capacity = c.Capacity(ind.Good);
             if (capacity <= 0) return asked > 0 ? 1 : 0;
             return Band(asked / capacity, settings.Economy);
@@ -313,9 +386,9 @@ namespace Regions.Mod
         ///     (1 - free homes / the free-home target), (open jobs / the free-home target) and
         ///     (1 - unemployment / HousingDemandUnemployment); positive exactly when homes would be built (zoned land aside);
         ///   - commercial, industrial, office: the companies-weighted average of their industries' demand
-        ///     (IndustryDemand); office demand counts only as far as idle graduates (every group it employs) can staff
-        ///     a new office. A zone with no companies: 0 (the model does not start an industry a city does not have; CS2
-        ///     would show demand for what the city imports).
+        ///     (IndustryDemand); industrial and office demand count only as far as the workers the city could have
+        ///     (WorkforceCompanies: its unemployed and room for newcomers) can staff a new company, as CS2's demand has a
+        ///     workforce factor. A zone with no companies: demand for an industry the city could start (StartDemand).
         /// Never written to the game: the mod only compares it with the game's own figures.
         /// </summary>
         public static ZoneDemand Demand(CityModel c, ModelParameters settings, Func<string, double>? regionalSales = null) => new ZoneDemand
@@ -342,15 +415,31 @@ namespace Regions.Mod
         {
             var industries = c.Industries.Values.Where(i => CityModel.ZoneOf(settings, i.IndustryId) == zone && i.Companies > 0).ToList();
             var weight = industries.Sum(i => i.Companies);
-            if (weight <= 0) return 0;   // the model does not start an industry the city does not have
+            if (weight <= 0) return StartDemand(c, settings, zone);
             double sum = 0;
             foreach (var i in industries)
             {
                 var d = IndustryDemand(c, settings, i, regionalSales) ?? 0;
-                if (zone == ZoneType.Office && d > 0) d *= Math.Min(1, IdleWorkerCompanies(c, settings, i));
+                if (zone != ZoneType.Commercial && d > 0) d *= Math.Min(1, WorkforceCompanies(c, settings, i));
                 sum += d * i.Companies;
             }
             return Math.Max(-1, Math.Min(1, sum / weight));
+        }
+
+        /// <summary>Demand in a zone where the city has no companies yet: 1 x the workers it could have for a company, for the
+        /// first industry of the zone it could start (StartIndustries: it uses the good, and the zone has free land); else 0.</summary>
+        private static double StartDemand(CityModel c, ModelParameters settings, ZoneType zone)
+        {
+            if (zone == ZoneType.Commercial || zone == ZoneType.Extraction || !(settings.Economy.MinCompanyGrowth > 0) || c.People.Count == 0) return 0;
+            if (!(c.FreeLand(zone, settings) > 0)) return 0;
+            var best = 0.0;
+            foreach (var d in settings.Industries.Where(i => i.Zone == zone && i.CapacityPerCompany > 0).OrderBy(i => i.Id, StringComparer.Ordinal))
+            {
+                if (!(c.Use(d.Good) > 0) || c.Industries.Values.Any(i => i.Good == d.Good && i.Companies > 0)) continue;
+                var probe = new IndustryState { IndustryId = d.Id, Good = d.Good, CapacityPerCompany = d.CapacityPerCompany };
+                best = Math.Max(best, Math.Min(1, WorkforceCompanies(c, settings, probe)));
+            }
+            return best;
         }
 
         /// <summary>
@@ -404,16 +493,29 @@ namespace Regions.Mod
             //    at the destination and by what may leave. Movers leave their local jobs behind.
             foreach (var l in links)
                 foreach (var (from, to) in new[] { (l.A.CityId, l.B.CityId), (l.B.CityId, l.A.CityId) })
+                {
+                    var a = byId[from]; var b = byId[to];
+                    // Movers per group, then the destination's free homes shared between the groups in proportion (not
+                    // first come, first served in group order).
+                    var movers = new List<(string Group, double N)>();
                     foreach (var g in groups)
                     {
-                        var a = byId[from]; var b = byId[to];
                         if (!a.People.TryGetValue(g, out var ga) || !b.People.TryGetValue(g, out var gb) || ga.Population <= 0) continue;
                         var ua = ga.Unemployed / ga.Population;
                         var ub = gb.Population > 0 ? gb.Unemployed / gb.Population : 0;
                         var gap = ua - ub - r.MigrationMinGap;
                         if (gap <= 0) continue;
-                        var n = Math.Min(Math.Min(r.MigrationRate * gap * ga.Population, r.MaxMigrationShare * ga.Population),
-                                         Math.Min(Math.Min(ga.Unemployed, b.FreeHousing()), mayLeave[(from, g)]));
+                        var want = Math.Min(Math.Min(r.MigrationRate * gap * ga.Population, r.MaxMigrationShare * ga.Population),
+                                            Math.Min(ga.Unemployed, mayLeave[(from, g)]));
+                        if (want > 0) movers.Add((g, want));
+                    }
+                    var room = b.FreeHousing();
+                    var wanted = movers.Sum(m => m.N);
+                    var scale = wanted > room ? room / wanted : 1;
+                    foreach (var (g, want) in movers)
+                    {
+                        var ga = a.People[g]; var gb = b.People[g];
+                        var n = want * scale;
                         if (n <= 0) continue;
                         mayLeave[(from, g)] -= n;
                         ga.Population -= n; ga.Unemployed -= n; a.InternalDepartures += n;
@@ -425,6 +527,7 @@ namespace Regions.Mod
                         var hired = Math.Min(n, gb.Vacancies);
                         gb.Employed += hired; gb.Vacancies -= hired; gb.Unemployed += n - hired;
                     }
+                }
 
             // 4. Abroad (within what may still leave), 5. homes where jobs are open, 6. visits (step 9e: nobody moves, the
             //    spending does), then 7. businesses and spending.

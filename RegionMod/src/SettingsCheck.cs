@@ -43,6 +43,7 @@ namespace Regions.Mod
                 if (!(g.PriceSensitivity >= 0 && g.PriceSensitivity <= MaxPriceSensitivity))
                     p.Add($"goods[{g.Id}].priceSensitivity must be between 0 and {MaxPriceSensitivity}, got {g.PriceSensitivity}");
                 NonNegative($"goods[{g.Id}].householdUsePerPerson", g.HouseholdUsePerPerson);
+                NonNegative($"goods[{g.Id}].businessUsePerPerson", g.BusinessUsePerPerson);
                 if (g.ExportPrice is double export) NonNegative($"goods[{g.Id}].exportPrice", export);
                 if (g.HouseholdUsePerPerson > 0 && g.Stage != GoodStage.Finished && g.Stage != GoodStage.Service)
                     p.Add($"goods[{g.Id}].householdUsePerPerson: people buy finished goods and services only; set its stage to Finished or Service, or the use to 0");
@@ -88,6 +89,7 @@ namespace Regions.Mod
             NonNegative("economy.entryPremium", e.EntryPremium);
             Share("economy.entryUtilisation", e.EntryUtilisation);
             Share("economy.companyGrowth", e.CompanyGrowth);
+            NonNegative("economy.minCompanyGrowth", e.MinCompanyGrowth);
             Share("economy.exitUtilisation", e.ExitUtilisation);
             Share("economy.companyShrink", e.CompanyShrink);
             NonNegative("economy.initialSpaceRatio", e.InitialSpaceRatio);

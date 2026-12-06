@@ -12,7 +12,8 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 var app = builder.Build();
 
 // Local only: the sandbox has no authentication and is meant for the developer's own machine.
-if (app.Urls.Count == 0 && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
+// A --urls argument (or ASPNETCORE_URLS) picks another address, for example to run a second copy beside this one.
+if (app.Urls.Count == 0 && string.IsNullOrEmpty(app.Configuration["urls"]) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
     app.Urls.Add("http://localhost:5280");
 
 app.UseDefaultFiles();
