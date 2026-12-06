@@ -5,12 +5,14 @@ using Regions.Contracts;
 
 namespace Regions.Engine
 {
-    /// <summary>How busy one link is: goods per day on it (all goods, both directions), its capacity, and the freight
-    /// multiplier that follows (1 = quiet).</summary>
+    /// <summary>How busy one link is: goods per day on it (all goods, both directions, plus other traffic such as
+    /// commuters), its capacity, and the freight multiplier that follows (1 = quiet).</summary>
     public sealed class LinkLoad
     {
         public string LinkId { get; set; } = "";
         public double Flow { get; set; }
+        /// <summary>The part of Flow that is not goods (commuters).</summary>
+        public double OtherTraffic { get; set; }
         public double Capacity { get; set; }
         public double Multiplier { get; set; } = 1;
     }
@@ -78,7 +80,11 @@ namespace Regions.Engine
 
             var traffic = new TrafficState();
             foreach (var l in m.Links)
-                traffic.Links[l.LinkId] = new LinkLoad { LinkId = l.LinkId, Capacity = l.CapacityPerDay ?? ModeCapacity(l.Mode) };
+                traffic.Links[l.LinkId] = new LinkLoad
+                {
+                    LinkId = l.LinkId, Capacity = l.CapacityPerDay ?? ModeCapacity(l.Mode),
+                    OtherTraffic = state.ExtraLinkLoad.TryGetValue(l.LinkId, out var extra) ? Math.Max(0, extra) : 0,
+                };
             foreach (var g in m.WorldGateways)
                 traffic.Gateways[g.CityId + "/" + g.EndpointKey] = new GatewayLoad
                 {
@@ -88,9 +94,10 @@ namespace Regions.Engine
             var goods = m.Parameters.Goods.Select(g => g.Id).OrderBy(x => x, StringComparer.Ordinal).ToList();
             var sources = new SortedDictionary<string, SortedDictionary<string, double>>(StringComparer.Ordinal);
             var rounds = rule == null ? 1 : Rounds;
+            foreach (var l in traffic.Links.Values) { l.Flow = l.OtherTraffic; l.Multiplier = Multiplier(rule, l.Flow, l.Capacity); }
             for (var k = 1; k <= rounds; k++)
             {
-                var linkFlow = traffic.Links.Keys.ToDictionary(id => id, _ => 0.0, StringComparer.Ordinal);
+                var linkFlow = traffic.Links.ToDictionary(kv => kv.Key, kv => kv.Value.OtherTraffic, StringComparer.Ordinal);
                 var gatewayFlow = traffic.Gateways.Keys.ToDictionary(id => id, _ => 0.0, StringComparer.Ordinal);
                 var chosen = new SortedDictionary<string, string>(StringComparer.Ordinal);
 

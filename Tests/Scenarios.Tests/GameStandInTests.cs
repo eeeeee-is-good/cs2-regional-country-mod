@@ -58,33 +58,27 @@ public class GameStandInTests
     public void Unmodded_the_loaded_city_fills_up_with_people_from_nowhere()
     {
         // A business park opens in Carford: 600 new jobs (about 300 left open once its own unemployed take theirs). In the
-        // game, people arrive from outside to fill them fast (homes permitting); the region's own rule lets them in far
-        // more slowly. Step 6 will limit the game to the region's spare people.
-        var play = Start("corridor");
+        // unmodded game, people arrive from outside to fill them fast, homes permitting.
+        var play = Start("corridor", s => { s.Effects.ImmigrationLimit = false; s.Effects.Commuters = false; });
         play.Load("carford");
         foreach (var g in play.Game.Running!.People.Values) g.OtherJobs += 200;
         play.Game.Running.Housing += 1000;
-        var closed = play.Storage.ReadEstimate("midway")!;
-        foreach (var g in closed.People.Values) g.OtherJobs += 200;
-        closed.Housing += 1000;
-        play.Storage.WriteEstimate(closed);
         play.Play(5);
-
-        var loadedArrivals = play.Game.Running.InternationalArrivals;
-        var closedArrivals = play.Storage.ReadEstimate("midway")!.InternationalArrivals;
-        Assert.True(loadedArrivals > 150, $"the game let in {loadedArrivals}");
-        Assert.True(loadedArrivals > 2 * closedArrivals, $"game {loadedArrivals} vs region {closedArrivals}");
+        Assert.True(play.Game.Running.InternationalArrivals > 150, $"the game let in {play.Game.Running.InternationalArrivals}");
+        Assert.True(play.Clock.PeopleFromAbroad > 0);                         // more than the region could spare: from nowhere
     }
 
     [Fact]
     public void With_every_effect_off_the_mod_sets_nothing_in_the_game()
     {
-        var play = Start("G03", s => { s.Effects.ImportPrices = false; s.Effects.ExportPrices = false; });
+        var play = Start("G03", s => { s.Effects.ImportPrices = false; s.Effects.ExportPrices = false; s.Effects.ImmigrationLimit = false; s.Effects.Commuters = false; });
         play.Load("carford");
         var game = play.Loaded!;
         play.Mod.OnDay(game);
         Assert.Empty(game.ImportPrices);
         Assert.Empty(game.ExportPrices);
+        Assert.Empty(game.ImmigrationLimits);
+        Assert.All(game.Commuters.Values, c => Assert.Equal((0.0, 0.0), c));
 
         var on = Start("G03");
         on.Load("carford");

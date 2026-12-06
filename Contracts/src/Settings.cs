@@ -86,6 +86,11 @@ namespace Regions.Contracts
         public bool ExportPrices { get; set; } = true;
         /// <summary>Most the mod moves a price, as a share of the game's own price (1 = anywhere from 0 to double).</summary>
         public double MaxPriceChange { get; set; } = 1.0;
+        /// <summary>The loaded city can only take in people the region has to spare: migrants from linked cities and a
+        /// trickle from abroad (V-33). Off: people arrive from nowhere, as in the unmodded game.</summary>
+        public bool ImmigrationLimit { get; set; } = true;
+        /// <summary>Workers commute between the loaded city and linked cities nearby (V-24).</summary>
+        public bool Commuters { get; set; } = true;
     }
 
     /// <summary>
@@ -124,5 +129,7 @@ namespace Regions.Contracts
         public double EmigrationRate { get; set; } = 0.02;
         /// <summary>What an unemployed person spends, relative to an employed one.</summary>
         public double UnemployedSpending { get; set; } = 0.6;
+        /// <summary>How much room one daily commuter takes on a link, in goods per day (for congestion).</summary>
+        public double CommuterLoad { get; set; } = 0.2;
     }
 }

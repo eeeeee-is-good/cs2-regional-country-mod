@@ -792,6 +792,8 @@ const FIELD_LABELS = {
   unemployedSpending: "Spending of an unemployed person, relative to employed",
   importPrices: "Imports cost what the region says", exportPrices: "Exports fetch what the region says",
   maxPriceChange: "Most the mod moves a price (share of the game's own)",
+  immigrationLimit: "The loaded city only takes in people the region can spare", commuters: "Workers commute to and from the loaded city",
+  commuterLoad: "Room one commuter takes on a link (goods per day)",
   capacityPerDay: "Goods per day before it gets crowded", alpha: "Extra freight at capacity (0.15 = 15%)",
   power: "How steeply it rises past capacity", maxMultiplier: "Most freight can grow (times normal)",
 };
@@ -968,6 +970,15 @@ let playBusy = false;
 
 const playCities = () => play?.world?.mod?.region?.cities || [];
 const playCityName = id => playCities().find(c => c.cityId === id)?.displayName || cityName(id);
+/** People in the whole region now: the loaded city in the game, the others as the mod's estimates. */
+function regionPopulation() {
+  const w = play?.world; if (!w) return null;
+  const sum = c => Object.values(c?.people || {}).reduce((t, g) => t + g.population, 0);
+  const loaded = play.clock.loaded;
+  let total = loaded && w.game.running ? sum(w.game.running) : 0;
+  for (const [id, c] of Object.entries(w.mod.estimates || {})) if (id !== loaded) total += sum(c);
+  return total;
+}
 
 async function playAct(action, extra = {}) {
   if (playBusy) return;
@@ -1027,7 +1038,8 @@ function renderPlay() {
     ? ` <span class="stale-run">The map or settings changed since the start; start again to use them.</span>` : "";
   $("playStatus").innerHTML = !started
     ? `<span class="muted">Not started. The region starts on day 0 from the map as it is now.</span>`
-    : `<b>Day ${play.clock.day}</b> · ${loaded ? `playing <b>${esc(playCityName(loaded))}</b> since day ${play.clock.loadedSince}` : "no city loaded"}${stale}`
+    : `<b>Day ${play.clock.day}</b> · ${loaded ? `playing <b>${esc(playCityName(loaded))}</b> since day ${play.clock.loadedSince}` : "no city loaded"}${stale}
+      <div class="muted">Region: ${fmt(regionPopulation(), 0)} people · loaded city's newcomers from outside the region ${fmt(play.clock.peopleFromAbroad, 0)}, leavers to outside ${fmt(play.clock.peopleToAbroad, 0)}</div>`
       + (playErrors.length ? `<div class="reason" style="color:#ffc9c9">${playErrors.map(esc).join("<br>")}</div>` : "");
   if (started) {
     const current = $("playCity").value;
