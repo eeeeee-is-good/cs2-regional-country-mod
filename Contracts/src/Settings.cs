@@ -9,12 +9,23 @@ namespace Regions.Contracts
         public string Name { get; set; } = "";
         /// <summary>A region city's price at its own gate, before freight.</summary>
         public double ProducerPrice { get; set; }
-        /// <summary>The world market's price, before freight to the city.</summary>
+        /// <summary>The world market's price, before freight to the city: what importing costs.</summary>
         public double WorldPrice { get; set; }
+        /// <summary>What the world pays for a city's exports: the game's fixed price for the good (ResourceData.m_Price,
+        /// CS2 1.7.0f1), paid in full when the goods arrive, with no freight taken off. null = the producer price.</summary>
+        public double? ExportPrice { get; set; }
         /// <summary>Transport modes this good can travel by.</summary>
         public List<TransportMode> Modes { get; set; } = new List<TransportMode>();
         /// <summary>How strongly households cut back when it gets dearer: 0 = not at all (food), 1 = a lot (luxuries).</summary>
         public double PriceSensitivity { get; set; } = 0.8;
+        /// <summary>Raw, part or finished. Not set (null) = as before step 9c: a city's reported use is split between
+        /// businesses and households (economy.businessShareOfUse), so older regions keep their numbers. Raw goods and
+        /// parts have no household use: what a city uses of them is its factories' inputs plus other business use (for
+        /// example construction).</summary>
+        public GoodStage? Stage { get; set; }
+        /// <summary>A finished good's use per person per day by households, at the price and spending they had at the
+        /// start; it then follows spending per person and price, as household use does. Finished goods only; 0 = none.</summary>
+        public double HouseholdUsePerPerson { get; set; }
     }
 
     /// <summary>A kind of business that makes one good. Cities have a number of companies of each industry.</summary>
@@ -83,11 +94,17 @@ namespace Regions.Contracts
     /// </summary>
     public sealed class ModEffects
     {
-        /// <summary>What the loaded city pays for imports follows the region's price (V-17).</summary>
+        /// <summary>What the loaded city pays for imports is raised to the region's price when that is dearer than the
+        /// game's own (V-17: the game's import cost can only be raised, by rewriting the connection's buy cost upward).
+        /// When the region's price is lower, nothing is applied; the region's price is only reported.</summary>
         public bool ImportPrices { get; set; } = true;
-        /// <summary>What the loaded city's exports sell for follows the region's price (V-36).</summary>
+        /// <summary>Has no effect: the game pays a fixed price for every export and has no city-local export price the mod
+        /// could set (V-36 is false in CS2 1.7.0f1). The region's selling price is only reported. Kept so region files
+        /// that have it still load.</summary>
         public bool ExportPrices { get; set; } = true;
-        /// <summary>Most the mod moves a price, as a share of the game's own price (1 = anywhere from 0 to double).</summary>
+        /// <summary>Most the mod moves the loaded city's import price away from the game's own, either way, as a share of it
+        /// (1 = from the good's fixed price up to double). Never below the good's fixed price: the game's import cost is
+        /// the fixed price plus a trade cost the mod rewrites, which cannot be negative (V-17).</summary>
         public double MaxPriceChange { get; set; } = 1.0;
         /// <summary>The loaded city can only take in people the region has to spare: migrants from linked cities and a
         /// trickle from abroad (V-33). Off: people arrive from nowhere, as in the unmodded game.</summary>
@@ -114,11 +131,20 @@ namespace Regions.Contracts
 
     /// <summary>
     /// How the unmodded game behaves, for the game stand-in that plays the loaded city in the simulator. SIMULATOR ONLY:
-    /// in CS2 the game itself does this. Imports cost the world price, exports fetch the producer price, and people
-    /// arrive from outside whenever there are jobs and homes.
+    /// in CS2 the game itself does this. Exports fetch the good's fixed price (its export price); imports cost the world
+    /// price, rising with how much the city imports; people arrive from outside whenever there are jobs and homes.
     /// </summary>
     public sealed class GameRule
     {
+        /// <summary>
+        /// Imports get dearer the more the city imports. In CS2 (TradeSystem, 1.7.0f1) the import cost is the good's fixed
+        /// price plus the connection's trade cost, whose distance cost is multiplied by max(50, sqrt(net imports)) per good
+        /// and mode, for the whole city. An approximation of that shape, per good for the whole city:
+        ///   import price = export price + (world price - export price) x max(1, sqrt(net imports per day / this)).
+        /// So up to this many units a day the city pays the world price; beyond it the part above the fixed price grows
+        /// with the square root of its imports. (2500 = 50 squared; the game's units are not mapped to the model's.)
+        /// </summary>
+        public double ImportVolumeThreshold { get; set; } = 2500;
         /// <summary>Share of open jobs filled each day by people arriving from outside the city (homes permitting).</summary>
         public double ImmigrationRate { get; set; } = 0.2;
         /// <summary>Above this unemployment rate, some of the unemployed leave each day...</summary>

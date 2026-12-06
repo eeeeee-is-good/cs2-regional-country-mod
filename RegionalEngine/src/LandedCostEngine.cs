@@ -56,25 +56,26 @@ namespace Regions.Engine
         }
 
         /// <summary>
-        /// What a city's exports of a good would fetch at its gate: the world price minus the cheapest freight (with
-        /// congestion) to any world connection in the region the good can use. null when no world connection can be reached.
+        /// What the world pays for a city's exports of a good: the good's fixed export price (ExportPrice, or the producer
+        /// price when not set), when the city can reach a world connection the good can use (its own, or another city's
+        /// along a usable route). In CS2 (1.7.0f1) the world pays the good's fixed price when the goods arrive, with no
+        /// freight taken off. null when no world connection can be reached: the city cannot export.
         /// </summary>
-        public double? ExportNetback(RegionState state, string cityId, string resourceId)
+        public double? WorldExportPrice(RegionState state, string cityId, string resourceId)
         {
             var ctx = Context(state, resourceId);
             if (!ctx.Known) return null;
-            double? best = null;
             foreach (var gw in ctx.Manifest.WorldGateways.OrderBy(g => g.CityId, StringComparer.Ordinal).ThenBy(g => g.EndpointKey, StringComparer.Ordinal))
             {
-                if (!ctx.Good!.Modes.Contains(gw.Mode) || !ctx.Costs.TryGetValue(gw.Mode, out var cost)
+                if (!ctx.Good!.Modes.Contains(gw.Mode) || !ctx.Costs.ContainsKey(gw.Mode)
                     || !RouteGraph.EndpointCarries(ctx.Latest, gw.CityId, gw.EndpointKey, gw.Mode)) continue;
-                var toGate = gw.CityId == cityId ? 0 : ctx.RouteBetween(cityId, gw.CityId)?.Cost;
-                if (toGate is not double inland) continue;
-                var freight = inland + (cost.FixedCost + cost.CostPerKm * gw.DistanceKm) * ctx.Traffic.GatewayMultiplier(gw.CityId, gw.EndpointKey);
-                if (best == null || freight < best) best = freight;
+                if (gw.CityId == cityId || ctx.RouteBetween(cityId, gw.CityId) != null) return ExportPriceOf(ctx.Good);
             }
-            return best == null ? (double?)null : ctx.Good!.WorldPrice - best.Value;
+            return null;
         }
+
+        /// <summary>The fixed price the world pays for a good: its ExportPrice, or its producer price when not set.</summary>
+        public static double ExportPriceOf(GoodDefinition good) => good.ExportPrice ?? good.ProducerPrice;
 
         private static readonly TransportMode[] AllModes =
             (TransportMode[])System.Enum.GetValues(typeof(TransportMode));

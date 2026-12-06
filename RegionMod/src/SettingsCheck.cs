@@ -24,7 +24,14 @@ namespace Regions.Mod
             void Share(string name, double v) { if (!(v >= 0 && v <= 1)) p.Add($"{name} must be between 0 and 1, got {v}"); }
 
             var goods = new HashSet<string>(s.Goods.Select(g => g.Id), StringComparer.Ordinal);
-            foreach (var g in s.Goods) NonNegative($"goods[{g.Id}].priceSensitivity", g.PriceSensitivity);
+            foreach (var g in s.Goods)
+            {
+                NonNegative($"goods[{g.Id}].priceSensitivity", g.PriceSensitivity);
+                NonNegative($"goods[{g.Id}].householdUsePerPerson", g.HouseholdUsePerPerson);
+                if (g.ExportPrice is double export) NonNegative($"goods[{g.Id}].exportPrice", export);
+                if (g.HouseholdUsePerPerson > 0 && g.Stage != GoodStage.Finished)
+                    p.Add($"goods[{g.Id}].householdUsePerPerson: people buy finished goods only; set its stage to Finished or the use to 0");
+            }
 
             var groups = new HashSet<string>(StringComparer.Ordinal);
             foreach (var g in s.PeopleGroups)
@@ -81,6 +88,8 @@ namespace Regions.Mod
             Share("people.emigrationThreshold", r.EmigrationThreshold);
             Share("people.emigrationRate", r.EmigrationRate);
             NonNegative("people.unemployedSpending", r.UnemployedSpending);
+            if (s.Game != null && !(s.Game.ImportVolumeThreshold > 0 && !double.IsInfinity(s.Game.ImportVolumeThreshold)))
+                p.Add($"game.importVolumeThreshold must be a number > 0, got {s.Game.ImportVolumeThreshold}");
             return p;
         }
     }

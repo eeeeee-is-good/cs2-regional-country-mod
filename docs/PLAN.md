@@ -15,7 +15,7 @@ economic model plans are in [archive/](archive/).
 | 8. More goods and supply chains | **Done** 2026-12-05. Industries use inputs (counted as use; their price sets the margin, so a dearer input spreads down the chain); "chains" example with grain, food, ore and steel. Output follows what a producer can sell: unsold surplus is exported when that pays, otherwise producers make what the region buys. World goods come in through any reachable port, so no linked city is cut off. |
 | 9. Long stability runs | **Done** 2026-12-05. 30 random chain regions, each played for a year in random order with random changes, stay sane (finite prices within 20x the base, output within capacity, companies x0.68-1.28, region population x0.90-1.00); with one city loaded for 400 days, price swings never grow (congested regions keep a small, steady jitter); long runs are deterministic. Fixes: margins measured against the input cost at the start (a dear input shrinks output only by how much dearer it got), slower company growth (2%) and closing (1%). 1,568 tests pass. |
 | 9b. Population | **Done** 2026-12-05. Every city has local jobs (shops and services) that follow its people (at least 40% per person when its jobs are not reported), so a one-industry town no longer empties out: people who leave for lack of work leave their local jobs behind, and the decline stops (the user's steel town: 6000 -> about 3550 people, then holds; it used to fall to a few hundred). Homes are built where jobs are open and few homes are free, at most 0.3% a period, and only on land zoned for homes (default 1.2x the homes; a closed city never zones by itself). Departures from a closed city are capped at 1% of a group a period, moves into the loaded city included; people move between cities only for an unemployment gap above 1 point, and movers leave their local jobs behind (up to one job per person), so a neighbour of a growing city loses a few percent, not half (tested: a city the player never touched kept 97% while a zoned neighbour grew 61%). A factory needs workers: output is capped at capacity x the share its city can staff (people plus commuters in, against local jobs plus every industry's jobs at full capacity), so a small town cannot run more factories than its people can staff. Changes: zone homes and industrial space (%). Sandbox: population, homes and zoned land per city, population on the map, a warning when an industry needs far more workers than the city has, homes in the chart. 1,612 tests pass. |
-| 9c. Finished goods and longer chains | Next |
+| 9c. Finished goods and longer chains | **Done** 2026-12-05. Goods have a stage (raw, part, finished; not set = as before). People buy finished goods only: population x use per person (a setting per good), then following spending and price; raw goods and parts are factories' inputs plus other business use. "chains" example: grain -> food, ore -> steel, oil -> plastics, cars from steel and plastics, five cities with people, balanced on day 0. The world always buys exports, at the good's fixed export price (default its producer price, no freight off, as CS2 1.7.0f1 does); only a city with no route to a port makes just what the region buys. The game's export price is fixed, so the mod's export-price effect only reports; its import effect moves the game's import price toward the region's, within maxPriceChange and never below the good's fixed price (V-17); the game's own import price rises with a city's imports, in the stand-in too. Cost passes down the chain (tested: a steel tariff, a jammed plastics road: fewer, dearer cars); the sandbox shows each input's cost per unit made. Fixed a cycle: a factory using all of an input its city makes saw its input price jump between its own and the import price; now it pays a mix. 20 random regions with three-step chains and people pass the long runs; swings do not grow up a chain. 1,668 tests pass. |
 | 9d. Commercial, office and demand | Not started |
 | 9e. Visiting | Not started |
 | 9f. Testing pass | Not started |
@@ -179,15 +179,19 @@ on its own.
      industry needs far more workers than the city has.
 
 *Simulator only: steps 9c to 9e make the stand-in and the closed-city estimates behave like CS2; the mod's in-game
-effects stay the existing list (import and export prices, immigration limit, commuters, catch-up).*
+effects stay the existing list (import prices, immigration limit, commuters, catch-up; since 9c the export price is
+information only, see 9c).*
 
-9c. **Finished goods and longer chains.** Next.
+9c. **Finished goods and longer chains.** **Done** 2026-12-05.
    - People buy finished goods only: each good has a stage (raw, part, finished). A finished good's household use is
      people x use per person (a setting per good), scaled by spending and price. Parts and raw goods are used only by
      factories, plus an optional use by other businesses (for example construction).
    - Shops are the local jobs, not a separate step.
-   - The world always buys exports at the world price minus freight. (Step 10: the game does always buy, but pays the
-     fixed global price with no freight taken off, and a city's export price cannot be set; GAME_HOOKS.md V-36, V-40.)
+   - The world always buys exports. Changed during 9c by the step-10 reading of CS2 1.7.0f1: the world pays the good's
+     fixed price (a setting per good, default its producer price), with no freight taken off, and there is no city-local
+     export price, so the mod's export-price effect now only reports the region's price. The game's own import price
+     rises with a city's imports; the mod can move it toward the region's price, but never below the good's fixed price
+     (V-17: the trade cost on top of the fixed price cannot be negative).
    - Default goods: grain -> food; ore -> steel; oil -> plastics; cars need steel and plastics (a good with two
      inputs).
    - Cost passes down the chain: dearer steel means fewer cars and dearer cars; a steel tariff shows in the car

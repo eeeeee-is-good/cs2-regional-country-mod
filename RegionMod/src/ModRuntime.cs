@@ -18,17 +18,15 @@ namespace Regions.Mod
         /// employed and jobs; homes; its outside connections (V-06, V-10 to V-13, V-23). Seq and day are left 0 and null.</summary>
         CitySnapshot ReadFigures();
 
-        /// <summary>What the game itself charges for imports of a good, without the mod.</summary>
+        /// <summary>What the game itself charges for imports of a good today, without the mod (it rises with the city's
+        /// imports).</summary>
         double DefaultImportPrice(string good);
 
-        /// <summary>What the game itself pays for exports of a good, without the mod.</summary>
-        double DefaultExportPrice(string good);
-
-        /// <summary>What the city pays for imports of a good; null = the game's own price (V-17).</summary>
+        /// <summary>What the city pays for imports of a good; null = the game's own price. Never below the good's fixed
+        /// price (V-17: the import cost is the fixed price plus the connection's buy cost, which the mod rewrites and which
+        /// cannot be negative). There is no export price to set: the game pays a fixed price for every export (V-36 is
+        /// false in CS2 1.7.0f1).</summary>
         void SetImportPrice(string good, double? price);
-
-        /// <summary>What the city's exports of a good sell for; null = the game's own price (V-36).</summary>
-        void SetExportPrice(string good, double? price);
 
         /// <summary>Most people of a group who may move in today; null = no limit, as in the unmodded game (V-33).</summary>
         void SetImmigrationLimit(string group, double? peoplePerDay);
@@ -50,10 +48,11 @@ namespace Regions.Mod
     /// <summary>
     /// The mod. Called by the game (or the simulator's play session) when a city loads, once per in-game day, when the
     /// city is saved and when it closes. Keeps everything in its region storage, and touches the game only through
-    /// <see cref="IGameCity"/>, each effect switched by settings.Effects and bounded by MaxPriceChange.
+    /// <see cref="IGameCity"/>, each effect switched by settings.Effects (the import price bounded by MaxPriceChange).
     ///
     /// Each day: price every city (the loaded one from its live figures, the closed ones from the mod's estimates),
-    /// step the applied prices, set the loaded city's import and export prices, and move the closed cities on. People:
+    /// step the applied prices, set the loaded city's import prices to the region's (never below the fixed price), and move the closed
+    /// cities on. People:
     /// the region's population is a pool. Whoever moved into the loaded city came from the linked closed cities that
     /// offered migrants (their estimates lose them) or from abroad; whoever left it went to linked cities with free homes
     /// or abroad. The loaded city may only take in what the region has to spare (the immigration limit), and workers
@@ -169,14 +168,14 @@ namespace Regions.Mod
             var signals = SignalPlanner.Step(Storage.ReadSignals(), state, _engine);
             CitySignal? Signal(string city, string good) => signals.Signals.FirstOrDefault(s => s.CityId == city && s.ResourceId == good);
 
-            // The loaded city: its import and export prices follow the region, within bounds, if switched on.
+            // The loaded city: its import price follows the region's, within MaxPriceChange of the game's own and never
+            // below the good's fixed price (V-17), if switched on. The region's selling price is only reported (the
+            // signals): the game's export price is fixed (V-36 false).
             foreach (var good in settings.Goods)
             {
                 var s = Signal(game.CityId, good.Id);
                 game.SetImportPrice(good.Id, settings.Effects.ImportPrices && s?.Buy.Applied is double buy
-                    ? Bound(buy, game.DefaultImportPrice(good.Id), settings.Effects.MaxPriceChange) : (double?)null);
-                game.SetExportPrice(good.Id, settings.Effects.ExportPrices && s?.Sell.Applied is double sell
-                    ? Bound(sell, game.DefaultExportPrice(good.Id), settings.Effects.MaxPriceChange) : (double?)null);
+                    ? ImportEffect(buy, game.DefaultImportPrice(good.Id), LandedCostEngine.ExportPriceOf(good), settings.Effects.MaxPriceChange) : null);
             }
 
             var next = clock.Copy();
@@ -422,17 +421,27 @@ namespace Regions.Mod
                 .Distinct().Where(closed.ContainsKey).Select(id => closed[id]).ToList();
 
         /// <summary>Most of a good a city can sell per day: its own use plus what the region buys from it (and a little
-        /// headroom), unless exporting pays at least its usual price; null (no limit) when it does.</summary>
+        /// headroom), when it has no way to export; null (no limit) when it can reach a world connection. The world
+        /// always buys (step 9c): a producer with an export route sells its unsold surplus at the good's fixed export
+        /// price (SignalPlanner), even when that is below its usual price, and then makes less through its margin instead
+        /// of being capped here.</summary>
         public static double? Sellable(LandedCostEngine engine, RegionState state, CityModel city, string good)
         {
-            if (state.Snapshots.All(s => s.CityId != city.CityId) || state.Good(good) is not GoodDefinition definition) return null;
-            if (engine.ExportNetback(state, city.CityId, good) is double netback && netback >= definition.ProducerPrice) return null;
+            if (state.Snapshots.All(s => s.CityId != city.CityId) || state.Good(good) == null) return null;
+            if (engine.WorldExportPrice(state, city.CityId, good) != null) return null;
             return (city.Use(good) + engine.Traffic(state).SalesOf(city.CityId, good)) * (1 + state.Manifest.Parameters.Economy.SalesHeadroom);
         }
 
-        /// <summary>A price kept within MaxPriceChange of the game's own price.</summary>
-        public static double Bound(double price, double gamePrice, double maxChange) =>
-            Math.Max(gamePrice * Math.Max(0, 1 - maxChange), Math.Min(gamePrice * (1 + maxChange), price));
+        /// <summary>The import price the mod sets: the region's price, kept within MaxPriceChange of the game's own either
+        /// way and never below the good's fixed price (V-17: the trade cost on top of it cannot be negative); null (nothing
+        /// set, the game's own price stands) when that comes to the game's own price.</summary>
+        public static double? ImportEffect(double regionPrice, double gamePrice, double fixedPrice, double maxChange)
+        {
+            var change = Math.Max(0, maxChange);
+            var floor = Math.Min(gamePrice, Math.Max(fixedPrice, gamePrice * (1 - change)));
+            var price = Math.Max(floor, Math.Min(gamePrice * (1 + change), regionPrice));
+            return Math.Abs(price - gamePrice) < 1e-9 ? (double?)null : price;
+        }
 
         private static CitySnapshot WithIdentity(CitySnapshot figures, int seq, double? day) => new CitySnapshot
         {

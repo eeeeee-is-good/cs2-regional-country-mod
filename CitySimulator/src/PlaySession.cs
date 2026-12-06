@@ -54,6 +54,12 @@ namespace Regions.Simulator
         public double? BuyTarget { get; set; }
         public double? BuyApplied { get; set; }
         public double? SellApplied { get; set; }
+        /// <summary>The region's price to buy, for the loaded city: information when the mod does not apply it (it is
+        /// not dearer than the game's own, or imports are switched off). The same as BuyApplied for closed cities.</summary>
+        public double? RegionBuy { get; set; }
+        /// <summary>The region's selling price, for the loaded city: information only (the game pays a fixed price for
+        /// exports). The same as SellApplied for closed cities.</summary>
+        public double? RegionSell { get; set; }
         public double? Output { get; set; }
         public double? Use { get; set; }
         public double? Capacity { get; set; }
@@ -228,6 +234,8 @@ namespace Regions.Simulator
                         // The loaded city pays what the game charges it (the region's price only with the effect on).
                         BuyApplied = isLoaded ? game.ImportPrice(good) : s?.Buy.Applied,
                         SellApplied = isLoaded ? (makes ? game.ExportPrice(good) : (double?)null) : s?.Sell.Applied,
+                        RegionBuy = s?.Buy.Applied,
+                        RegionSell = s?.Sell.Applied,
                         Output = makes ? city.Output(good) : (double?)null,
                         Use = uses ? city.Use(good) : (double?)null,
                         Capacity = makes ? city.Capacity(good) : (double?)null,

@@ -27,31 +27,62 @@ public class GameStandInTests
     }
 
     [Fact]
-    public void A_price_effect_never_moves_further_than_its_bound()
+    public void The_import_effect_stays_within_its_bound_and_never_below_the_fixed_price()
     {
-        var play = Start("G01", s => s.Effects.MaxPriceChange = 0.05);  // at most 5% from the game's 128
+        var play = Start("G01", s => s.Effects.MaxPriceChange = 0.05);  // at most 5% either way of the game's 128
         play.Load("carford");
         Assert.Equal(128 * 1.05, play.Play(1)[0].Of("carford").BuyApplied!.Value, 9);
-        Assert.Equal(134.4, ModRuntime.Bound(500, 128, 0.05), 9);
-        Assert.Equal(121.6, ModRuntime.Bound(0, 128, 0.05), 9);
-        Assert.Equal(130, ModRuntime.Bound(130, 128, 0.05), 9);
+        Assert.Equal(134.4, ModRuntime.ImportEffect(500, 128, 100, 0.05)!.Value, 9);
+        Assert.Equal(130, ModRuntime.ImportEffect(130, 128, 100, 0.05)!.Value, 9);
+        Assert.Equal(121.6, ModRuntime.ImportEffect(0, 128, 100, 0.05)!.Value, 9);
+        Assert.Null(ModRuntime.ImportEffect(128, 128, 100, 0.05));
+        // Step 10 reading (CS2 1.7.0f1, V-17): the import cost is the fixed price plus a trade cost the mod rewrites, which
+        // cannot be negative. So a cheap regional price lowers it, but never below the fixed price (here 100).
+        Assert.Equal(107, ModRuntime.ImportEffect(107, 128, 100, 1)!.Value, 9);
+        Assert.Equal(100, ModRuntime.ImportEffect(60, 128, 100, 1)!.Value, 9);
     }
 
     [Fact]
-    public void With_export_prices_on_a_squeezed_producer_sells_dearer_and_makes_more()
+    public void A_cheaper_regional_price_lowers_the_import_price_down_to_the_fixed_price()
     {
-        // G03: Ironvale is overloaded, so the region's price at its gate rises to 106. Unmodded, it sells at 100. Selling
-        // dearer, it makes more, which then eases the shortage and its price.
-        double Output(bool exports)
+        // G02: Ironvale's steel lands in Carford for less than the game's 128 (107, plus a scarcity premium: Ironvale has
+        // 300 spare for Carford's 500). The game's import cost is the fixed price (100) plus a trade cost the mod can
+        // rewrite (V-17), so Carford's import price comes down toward the region's, stepping MaxStepFraction a day.
+        var play = Start("G02");
+        play.Load("carford");
+        var day = play.Play(1)[0].Of("carford");
+        Assert.InRange(day.RegionBuy!.Value, 107, 127);
+        Assert.InRange(day.BuyApplied!.Value, 100, 128 - 1e-6);
+    }
+
+    [Fact]
+    public void The_game_s_own_import_price_rises_with_the_city_s_imports()
+    {
+        // Beyond game.importVolumeThreshold (2500) a day, the part of the world price above the fixed price grows with the
+        // square root of the city's net imports (the shape of CS2's TradeSystem). G01: Carford imports 500 a day: 128.
+        var play = Start("G01", s => s.Effects.ImportPrices = false);
+        play.Load("carford");
+        var game = play.Loaded!;
+        Assert.Equal(128, game.DefaultImportPrice("Steel"), 9);
+        game.State.Uses["Steel"].BusinessUse += 10000 - game.State.Use("Steel");   // now 10000 a day: sqrt(4) = 2
+        Assert.Equal(100 + 28 * 2, game.DefaultImportPrice("Steel"), 9);
+    }
+
+    [Fact]
+    public void The_export_price_is_fixed_whatever_the_region_says()
+    {
+        // G03: Ironvale is overloaded, so the region's price at its gate rises to 106. Before step 9c the mod could set
+        // Ironvale's export price to it (and it made more). The game pays a fixed price for every export and has no
+        // city-local export price (V-36 is false in CS2 1.7.0f1), so the effect changes nothing: Ironvale sells at 100
+        // whether it is on or off, and the 106 is only reported.
+        foreach (var exports in new[] { true, false })
         {
             var play = Start("G03", s => s.Effects.ExportPrices = exports);
             play.Load("ironvale");
             var days = play.Play(30);
-            Assert.Equal(exports ? 106 : 100, days[0].Of("ironvale").SellApplied!.Value, 6);
-            if (exports) Assert.InRange(days[^1].Of("ironvale").SellApplied!.Value, 100, 106);
-            return days[^1].Of("ironvale").Output!.Value;
+            Assert.All(days, d => Assert.Equal(100, d.Of("ironvale").SellApplied!.Value, 9));
+            Assert.Equal(106, days[0].Of("ironvale").RegionSell!.Value, 6);
         }
-        Assert.True(Output(true) > Output(false) + 1);
     }
 
     [Fact]
@@ -76,7 +107,6 @@ public class GameStandInTests
         var game = play.Loaded!;
         play.Mod.OnDay(game);
         Assert.Empty(game.ImportPrices);
-        Assert.Empty(game.ExportPrices);
         Assert.Empty(game.ImmigrationLimits);
         Assert.All(game.Commuters.Values, c => Assert.Equal((0.0, 0.0), c));
 

@@ -49,11 +49,23 @@ public static class RandomChainRegions
 {
     private static readonly string[] Goods = { "Grain", "Food", "Ore", "Steel" };
 
+    /// <summary>The chain settings as they were in steps 8 to 9b: grain, food, ore and steel, with no stages (a city's
+    /// reported use split between businesses and households). Frozen here so these seeds keep the regions they had when
+    /// the defaults grew (step 9c); RandomStagedChainRegions covers the new ones.</summary>
+    public static ModelParameters Step8Chains()
+    {
+        var p = RegionDefaults.Chains();
+        p.Goods.RemoveAll(g => !Goods.Contains(g.Id));
+        p.Industries.RemoveAll(i => !Goods.Contains(i.Good));
+        foreach (var g in p.Goods) { g.Stage = null; g.HouseholdUsePerPerson = 0; }
+        return p;
+    }
+
     public static RegionScenario Build(int seed)
     {
         var rng = new Random(seed);
         var region = new RegionScenario($"chains-{seed}", "random chains");
-        var p = RegionDefaults.Chains();
+        var p = Step8Chains();
         p.Scarcity = rng.Next(4) == 0 ? null : new ScarcityRule { PremiumSlope = new[] { 0.1, 0.25, 1.0 }[rng.Next(3)], MaxPremium = new[] { 0.5, 1.0, 2.0 }[rng.Next(3)] };
         p.Congestion = rng.Next(4) == 0 ? null : new CongestionRule { MaxMultiplier = new[] { 2.0, 4.0, 8.0 }[rng.Next(3)] };
         foreach (var c in p.ModeCosts) c.CapacityPerDay = new[] { 300.0, 1000.0, 4000.0 }[rng.Next(3)];
@@ -112,6 +124,78 @@ public static class RandomChainRegions
             var gate = "oc-" + mode.ToString().ToLowerInvariant();
             region.Link("lx", id, gate, $"c{extra.Next(n)}", gate, mode, extra.Next(20, 300));
         }
+        return region;
+    }
+}
+
+/// <summary>
+/// Step 9c: seeded random regions with three-step chains (raw -> part -> finished, cars needing both steel and plastics)
+/// and people, built with their own generator so the older seeds above keep their regions. Every region has the whole
+/// car chain somewhere (an ore mine, a steel mill, an oil well, a plastics plant, a car factory), plus farms and food
+/// plants and extra industries at random; cities report people (4,000 to 30,000), and households use food and cars per
+/// person. Some goods get an export price below the producer price, so exports can sell at a loss.
+/// </summary>
+public static class RandomStagedChainRegions
+{
+    public static RegionScenario Build(int seed)
+    {
+        var rng = new Random(seed + 90_000);
+        var region = new RegionScenario($"staged-{seed}", "random staged chains");
+        var p = RegionDefaults.Chains();
+        p.Scarcity = rng.Next(4) == 0 ? null : new ScarcityRule { PremiumSlope = new[] { 0.1, 0.25, 1.0 }[rng.Next(3)], MaxPremium = new[] { 0.5, 1.0, 2.0 }[rng.Next(3)] };
+        p.Congestion = rng.Next(4) == 0 ? null : new CongestionRule { MaxMultiplier = new[] { 2.0, 4.0, 8.0 }[rng.Next(3)] };
+        foreach (var c in p.ModeCosts) c.CapacityPerDay = new[] { 1000.0, 3000.0, 6000.0 }[rng.Next(3)];
+        p.Prices.MaxStepFraction = new[] { 0.01, 0.02, 0.05 }[rng.Next(3)];
+        foreach (var g in p.Goods) if (rng.Next(3) == 0) g.ExportPrice = Math.Round(g.ProducerPrice * (0.5 + 0.5 * rng.NextDouble()), 2);
+        region.Manifest.Parameters = p;
+
+        var n = rng.Next(3, 7);
+        var people = Enumerable.Range(0, n).Select(_ => (double)rng.Next(4, 31) * 1000).ToArray();
+        // Which city hosts each industry: the car chain always exists; every industry may appear in more cities.
+        var hosts = p.Industries.ToDictionary(i => i.Id, _ => new HashSet<int>());
+        foreach (var i in p.Industries) hosts[i.Id].Add(rng.Next(n));
+        foreach (var i in p.Industries) if (rng.Next(3) == 0) hosts[i.Id].Add(rng.Next(n));
+
+        for (var c = 0; c < n; c++)
+        {
+            var id = $"c{c}";
+            region.City(id, $"City {c}");
+            var city = new SyntheticCity(id).Gate("oc-road", TransportMode.Road).Gate("oc-rail", TransportMode.Rail).People(people[c], p.PeopleGroups);
+            var output = new Dictionary<string, double>();
+            var capacity = new Dictionary<string, (double Capacity, int Companies)>();
+            foreach (var ind in p.Industries.Where(i => hosts[i.Id].Contains(c)))
+            {
+                // Sized to the city: its jobs at full capacity are 5% to 25% of its people.
+                var jobsPerUnit = ind.JobsPerUnit.Values.Sum();
+                var units = people[c] * (0.05 + 0.2 * rng.NextDouble()) / jobsPerUnit;
+                var companies = Math.Max(1, (int)Math.Round(units / ind.CapacityPerCompany));
+                var cap = companies * ind.CapacityPerCompany;
+                capacity[ind.Good] = (cap, companies);
+                output[ind.Good] = Math.Round(cap * (0.6 + 0.35 * rng.NextDouble()));
+            }
+            // Use: the city's own factories' inputs, households' finished goods, and a little other business use.
+            var use = p.Goods.ToDictionary(g => g.Id, g => people[c] * g.HouseholdUsePerPerson + (rng.Next(3) == 0 ? rng.Next(0, 200) : 0));
+            foreach (var ind in p.Industries.Where(i => output.ContainsKey(i.Good)))
+                foreach (var kv in ind.InputsPerUnit) use[kv.Key] += output[ind.Good] * kv.Value;
+            foreach (var g in p.Goods)
+            {
+                if (output.TryGetValue(g.Id, out var made)) city.Resource(g.Id, made, Math.Round(use[g.Id]), capacity[g.Id].Capacity, capacity[g.Id].Companies);
+                else if (use[g.Id] > 0) city.Resource(g.Id, 0, Math.Round(use[g.Id]), null, 0);
+            }
+            region.Publish(city.Capture());
+        }
+
+        var links = rng.Next(n - 1, 2 * n + 1);
+        for (var k = 0; k < links; k++)
+        {
+            var a = k < n - 1 ? k : rng.Next(n);                                // the first n-1 links join every city
+            var b = k < n - 1 ? k + 1 : (a + rng.Next(1, n)) % n;
+            var mode = rng.Next(2) == 0 ? TransportMode.Road : TransportMode.Rail;
+            region.Link($"l{k:D2}", $"c{a}", "oc-" + mode.ToString().ToLowerInvariant(), $"c{b}", "oc-" + mode.ToString().ToLowerInvariant(),
+                        mode, rng.Next(20, 300));
+        }
+        region.WorldGateway("c0", "oc-road", TransportMode.Road, rng.Next(20, 400));   // at least one port
+        if (rng.Next(2) == 0) region.WorldGateway($"c{n - 1}", "oc-road", TransportMode.Road, rng.Next(20, 400));
         return region;
     }
 }

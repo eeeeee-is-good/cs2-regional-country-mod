@@ -78,7 +78,8 @@ namespace Regions.Mod
         /// <summary>
         /// Builds a city from what it reported. For each good: the industry that makes it (from the settings; one per
         /// good is assumed, or an unnamed one if none is defined) gets the reported companies and capacity, and the
-        /// reported use is split into business use and household use (Economy.BusinessShareOfUse). A city whose output or
+        /// reported use is split into business use and household use (Economy.BusinessShareOfUse; for goods with a stage,
+        /// see GoodsDynamics.SetUpHouseholdUse). A city whose output or
         /// use of a good is unknown does not take part in that good. Reported people (population, employed, jobs by
         /// group) and homes are taken as they are; local jobs per person come from the reported jobs, or from the rule
         /// when jobs are not reported (PeopleDynamics.LocalJobsPerPerson). A city that reports no people has none until
@@ -141,6 +142,7 @@ namespace Regions.Mod
                 foreach (var ind in city.Industries.Values) ind.Space = ind.Companies * settings.Economy.InitialSpaceRatio;
                 city.InitialSpending = PeopleDynamics.Spending(city, settings);
             }
+            GoodsDynamics.SetUpHouseholdUse(city, settings);
             return city;
         }
 

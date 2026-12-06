@@ -14,8 +14,13 @@ public class StabilityRunTests
 {
     public static IEnumerable<object[]> Seeds() => Enumerable.Range(0, 30).Select(i => new object[] { i });
 
-    private static PlaySession Start(int seed) =>
-        PlaySession.Start(new MemoryRegionStorage(), new GameSaves(), RandomChainRegions.Build(seed).Manifest, RandomChainRegions.Build(seed).LatestSnapshots);
+    /// <summary>Step 9c: random regions with three-step chains and people (RandomStagedChainRegions).</summary>
+    public static IEnumerable<object[]> StagedSeeds() => Enumerable.Range(0, 20).Select(i => new object[] { i });
+
+    private static PlaySession Start(int seed) => Start(RandomChainRegions.Build, seed);
+
+    private static PlaySession Start(Func<int, RegionScenario> build, int seed) =>
+        PlaySession.Start(new MemoryRegionStorage(), new GameSaves(), build(seed).Manifest, build(seed).LatestSnapshots);
 
     private static double RegionPopulation(PlaySession play) =>
         (play.Game.Running?.TotalPopulation() ?? 0)
@@ -38,9 +43,15 @@ public class StabilityRunTests
 
     [Theory]
     [MemberData(nameof(Seeds))]
-    public void A_year_of_random_play_stays_sane(int seed)
+    public void A_year_of_random_play_stays_sane(int seed) => YearOfRandomPlay(RandomChainRegions.Build, seed);
+
+    [Theory]
+    [MemberData(nameof(StagedSeeds))]
+    public void A_year_of_random_play_stays_sane_with_three_step_chains(int seed) => YearOfRandomPlay(RandomStagedChainRegions.Build, seed);
+
+    private static void YearOfRandomPlay(Func<int, RegionScenario> build, int seed)
     {
-        var play = Start(seed);
+        var play = Start(build, seed);
         var rng = new Random(seed + 50_000);
         var ids = play.Storage.ReadRegion().Cities.Select(c => c.CityId).ToList();
         var goods = play.Settings.Goods.Select(g => g.Id).ToList();
@@ -66,9 +77,15 @@ public class StabilityRunTests
 
     [Theory]
     [MemberData(nameof(Seeds))]
-    public void With_one_city_loaded_swings_never_grow(int seed)
+    public void With_one_city_loaded_swings_never_grow(int seed) => OneCityLoaded(RandomChainRegions.Build, seed);
+
+    [Theory]
+    [MemberData(nameof(StagedSeeds))]
+    public void With_one_city_loaded_swings_never_grow_with_three_step_chains(int seed) => OneCityLoaded(RandomStagedChainRegions.Build, seed);
+
+    private static void OneCityLoaded(Func<int, RegionScenario> build, int seed)
     {
-        var play = Start(seed);
+        var play = Start(build, seed);
         play.Load("c0");
         var days = play.Play(400);
         AssertSane(seed, play.Settings, days);

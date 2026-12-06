@@ -13,6 +13,7 @@ namespace Regions.Simulator
     {
         private readonly SortedDictionary<string, OutsideConnectionInfo> _gates = new SortedDictionary<string, OutsideConnectionInfo>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, ResourceObservation> _resources = new SortedDictionary<string, ResourceObservation>(StringComparer.Ordinal);
+        private readonly SortedDictionary<string, double> _people = new SortedDictionary<string, double>(StringComparer.Ordinal);
 
         public SyntheticCity(string cityId)
         {
@@ -62,6 +63,23 @@ namespace Regions.Simulator
 
         public SyntheticCity RemoveResource(string resourceId) { _resources.Remove(resourceId); return this; }
 
+        /// <summary>Declares the people of one group (settings: PeopleGroups). Employment, jobs and homes are left
+        /// unreported, so they are worked out by the model's rules (CityModel.FromSnapshot).</summary>
+        public SyntheticCity People(string groupId, double population)
+        {
+            _people[groupId] = population;
+            return this;
+        }
+
+        /// <summary>Declares a population split over the groups like their default populations.</summary>
+        public SyntheticCity People(double population, IEnumerable<PeopleGroup> groups)
+        {
+            var list = groups.OrderBy(g => g.Id, StringComparer.Ordinal).ToList();
+            var defaults = list.Sum(g => g.DefaultPopulation);
+            foreach (var g in list) _people[g.Id] = defaults > 0 ? population * g.DefaultPopulation / defaults : population / list.Count;
+            return this;
+        }
+
         /// <summary>Moves this city's clock forward. Nothing else changes: there is no production between captures.</summary>
         public SyntheticCity Advance(double gameDays)
         {
@@ -80,6 +98,7 @@ namespace Regions.Simulator
                 GameDays = GameDays,
                 Resources = _resources.Values.Select(Copy).ToList(),
                 OutsideConnections = _gates.Values.Select(Copy).ToList(),
+                People = _people.Select(kv => new GroupObservation { GroupId = kv.Key, Population = kv.Value }).ToList(),
             };
             LastSeq = snapshot.Seq;
             return snapshot;

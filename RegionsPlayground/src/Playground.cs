@@ -1,5 +1,6 @@
 using Regions.Contracts;
 using Regions.Engine;
+using Regions.Mod;
 using Regions.Simulator;
 
 namespace Regions.Playground;
@@ -40,6 +41,21 @@ public sealed class GoodAnalysis
     public double? EffectiveOffer { get; set; }
     public ExcludedReason? SupplyExcluded { get; set; }
     public string SupplyNote { get; set; } = "";
+    /// <summary>When the city makes this good: what its inputs cost per unit made, against what it sells for.</summary>
+    public List<ProductionCost> Production { get; set; } = new();
+}
+
+/// <summary>One industry in one city: its inputs per unit made at today's prices (the engine's first targets), and what
+/// it sells for. The margin, selling price minus input cost, is what its output follows (GoodsDynamics).</summary>
+public sealed class ProductionCost
+{
+    public string IndustryId { get; set; } = "";
+    public string IndustryName { get; set; } = "";
+    public double Output { get; set; }
+    /// <summary>Its selling price: the producer price, a scarcity price, or the average with the export price.</summary>
+    public double? SellsFor { get; set; }
+    public List<InputCost> Inputs { get; set; } = new();
+    public double InputCost => Inputs.Sum(i => i.Cost);
 }
 
 public sealed class Analysis
@@ -244,6 +260,9 @@ public static class Playground
         try
         {
             var traffic = engine.Traffic(state);
+            var signals = SignalPlanner.Step(null, state, engine);
+            double? Buy(string city, string good) => signals.Signals.FirstOrDefault(x => x.CityId == city && x.ResourceId == good)?.Buy.Target;
+            double? Sell(string city, string good) => signals.Signals.FirstOrDefault(x => x.CityId == city && x.ResourceId == good)?.Sell.Target;
             foreach (var l in traffic.Links.Values) result.Links[l.LinkId] = l;
             foreach (var g in traffic.Gateways.Values) result.WorldConnections[g.CityId] = g;
             foreach (var c in model.Cities)
@@ -268,6 +287,17 @@ public static class Playground
                     }
                     goods[good.Id] = analysis;
                 }
+                // What each industry here pays for its inputs per unit made, input by input.
+                var cityModel = CityModel.FromSnapshot(snapshot, model.Settings);
+                foreach (var ind in cityModel.Industries.Values.Where(i => i.Capacity > 0 && goods.ContainsKey(i.Good)))
+                    goods[ind.Good].Production.Add(new ProductionCost
+                    {
+                        IndustryId = ind.IndustryId,
+                        IndustryName = model.Settings.Industries.FirstOrDefault(i => i.Id == ind.IndustryId)?.Name ?? ind.IndustryId,
+                        Output = ind.Output,
+                        SellsFor = Sell(c.Id, ind.Good),
+                        Inputs = GoodsDynamics.InputCosts(cityModel, model.Settings, ind.IndustryId, g => Buy(c.Id, g), g => Sell(c.Id, g)),
+                    });
                 result.Cities[c.Id] = goods;
             }
             foreach (var good in model.Settings.Goods)
@@ -318,7 +348,14 @@ public static class Playground
                 WorldGatewayKm = m.WorldGateways.FirstOrDefault(g => g.CityId == c.CityId)?.DistanceKm,
                 WorldCapacityPerDay = m.WorldGateways.FirstOrDefault(g => g.CityId == c.CityId)?.CapacityPerDay,
             };
-            if (latest.TryGetValue(c.CityId, out var snapshot))
+            if (latest.TryGetValue(c.CityId, out var snapshot) && snapshot.People.Count > 0)
+            {
+                // Its people (the sandbox splits them over the groups like their default populations again).
+                city.Population = snapshot.People.Sum(g => g.Population ?? 0);
+                city.Homes = snapshot.Housing;
+                city.ZonedHomes = snapshot.ZonedHomes;
+            }
+            if (snapshot != null)
                 foreach (var r in snapshot.Resources)
                     city.Goods[r.ResourceId] = new PlaygroundGood
                     {
