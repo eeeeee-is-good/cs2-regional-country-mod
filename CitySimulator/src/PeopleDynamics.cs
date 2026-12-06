@@ -141,7 +141,7 @@ namespace Regions.Simulator
 
             // Usable direct links between active cities, in link-id order (deterministic).
             var links = sim.Scenario.Manifest.Links
-                .Where(l => l.Status is LinkStatus.Proposed or LinkStatus.Verified && active.Contains(l.A.CityId) && active.Contains(l.B.CityId)
+                .Where(l => !l.Broken && active.Contains(l.A.CityId) && active.Contains(l.B.CityId)
                             && people.ContainsKey(l.A.CityId) && people.ContainsKey(l.B.CityId))
                 .OrderBy(l => l.LinkId, StringComparer.Ordinal).ToList();
 

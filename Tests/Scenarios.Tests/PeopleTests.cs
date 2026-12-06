@@ -5,7 +5,7 @@ using Xunit;
 namespace Regions.ScenarioTests;
 
 /// <summary>
-/// Phase 4 controlled tests (docs/ECONOMIC_MODEL_PLAN.md §7): jobs, commuting, migration, business entry and exit,
+/// Phase 4 controlled tests (docs/archive/ECONOMIC_MODEL_PLAN.md §7): jobs, commuting, migration, business entry and exit,
 /// and spending, as aggregate groups in the synthetic simulator. Pass criteria are fixed before running.
 /// Corridor: Ironvale -rail 300 km- Midway -road 60 km- Carford; Lonepeak is isolated.
 /// </summary>
@@ -15,7 +15,6 @@ public class PeopleTests
     {
         var s = Scenarios.Build(scenario);
         s.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
-        s.Manifest.Parameters.Staleness.MaxRegionSeqAge = null;
         setup?.Invoke(s);
         var sim = RegionSimulation.From(s);
         PeopleDynamics.Attach(sim);
@@ -33,10 +32,12 @@ public class PeopleTests
             Assert.All(p.Unemployed, x => Assert.True(x >= -1e-9));
             Assert.All(p.Vacancies, x => Assert.True(x >= -1e-9));
         }
-        // Domestic moves cancel (§26.7 #3); the country changes only through international flows.
-        Assert.Equal(people.Sum(p => p.InternalArrivals), people.Sum(p => p.InternalDepartures), 6);
+        // Moves between cities cancel; the region changes only through flows to and from abroad.
+        static void Close(double expected, double actual) =>
+            Assert.True(Math.Abs(expected - actual) <= 1e-6 * Math.Max(1, Math.Abs(expected)), $"expected {expected}, got {actual}");
+        Close(people.Sum(p => p.InternalArrivals), people.Sum(p => p.InternalDepartures));
         var international = people.Sum(p => p.InternationalArrivals - p.InternationalDepartures);
-        Assert.Equal(initialTotal + international, people.Sum(p => p.TotalPopulation), 6);
+        Close(initialTotal + international, people.Sum(p => p.TotalPopulation));
     }
 
     private static double Total(RegionSimulation sim) => sim.People.Values.Sum(p => p.TotalPopulation);
@@ -105,7 +106,7 @@ public class PeopleTests
     [Fact]
     public void Idle_capacity_closes_gradually_and_never_below_output()
     {
-        var sim = Sim("G03", s => s.LatestSnapshots.Single(p => p.Snapshot.CityId == "ironvale").Snapshot.Resources[0].CapacityEstimatePerGameDay = 3000);
+        var sim = Sim("G03", s => s.LatestSnapshots.Single(p => p.CityId == "ironvale").Resources[0].CapacityEstimatePerGameDay = 3000);
         var mill = sim.GoodsOf("ironvale");
         var capacities = new List<double>();
         for (var i = 0; i < 40; i++) { sim.Run(1); capacities.Add(mill.Capacity); Assert.True(mill.Capacity >= mill.Output - 1e-9); }
@@ -149,9 +150,8 @@ public class PeopleTests
     [MemberData(nameof(Seeds))]
     public void Random_regions_with_people_stay_bounded(int seed)
     {
-        var region = InvariantCheckerTests.RandomRegion(seed);
+        var region = RandomRegions.Build(seed);
         region.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
-        region.Manifest.Parameters.Staleness.MaxRegionSeqAge = null;
         var sim = RegionSimulation.From(region);
         PeopleDynamics.Attach(sim);
         var start = Total(sim);

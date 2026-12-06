@@ -6,9 +6,8 @@ using Regions.Contracts;
 namespace Regions.Engine
 {
     /// <summary>
-    /// Structural and numeric checks the engine needs before it can quote safely (log §18.4 #7:
-    /// no NaN, infinity or negative distance/cost). Schema validation is the store's job; this
-    /// re-checks only what would make the engine's arithmetic or graph wrong.
+    /// Checks the engine needs before it can quote safely: ids are unique and known, and no number is NaN,
+    /// infinite or negative where that would break the arithmetic or the route graph.
     /// </summary>
     public static class RegionStateValidator
     {
@@ -18,7 +17,7 @@ namespace Regions.Engine
             var m = state.Manifest;
 
             if (m.Cities == null || m.Links == null || m.WorldGateways == null || m.Parameters == null
-                || m.Parameters.ModeCosts == null || m.Parameters.ResourcePrices == null || m.Parameters.Staleness == null)
+                || m.Parameters.ModeCosts == null || m.Parameters.ResourcePrices == null || m.Parameters.ImportTariffs == null)
             {
                 p.Add("manifest: a required list or object is null");
                 return p;
@@ -69,25 +68,25 @@ namespace Regions.Engine
                 if (!Num.IsFiniteNonNegative(r.WorldProducerPriceIndex)) p.Add($"resourcePrices[{r.ResourceId}]: worldProducerPriceIndex must be finite and >= 0");
             }
 
-            ValidatePolicies(m, p);
+            var tariffResources = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var t in m.Parameters.ImportTariffs)
+            {
+                if (!tariffResources.Add(t.ResourceId)) p.Add($"importTariffs[{t.ResourceId}]: more than one tariff for this resource");
+                if (!Num.IsFiniteNonNegative(t.AdValoremPercent)) p.Add($"importTariffs[{t.ResourceId}]: adValoremPercent must be finite and >= 0");
+                if (!Num.IsFiniteNonNegative(t.SpecificPerUnit)) p.Add($"importTariffs[{t.ResourceId}]: specificPerUnit must be finite and >= 0");
+            }
             if (m.Parameters.Scarcity is ScarcityRule sr)
             {
                 if (!Num.IsFiniteNonNegative(sr.PremiumSlope)) p.Add("scarcity.premiumSlope must be finite and >= 0");
                 if (!Num.IsFiniteNonNegative(sr.MaxPremium)) p.Add("scarcity.maxPremium must be finite and >= 0");
             }
 
-            if (m.Parameters.Staleness.MaxRegionSeqAge < 0) p.Add("staleness.maxRegionSeqAge must be >= 0 or null");
-            if (state.CurrentRegionSeq < 0) p.Add("currentRegionSeq must be >= 0");
-
             var snapshotCities = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var pub in state.LatestSnapshots)
+            foreach (var s in state.Snapshots)
             {
-                var s = pub.Snapshot;
                 var id = s.CityId ?? "";
                 if (!snapshotCities.Add(id)) p.Add($"snapshots[{id}]: more than one latest snapshot for this city");
                 if (!cityIds.Contains(id)) p.Add($"snapshots[{id}]: city is not in the manifest");
-                if (pub.RegionSeq < 1 || pub.RegionSeq > state.CurrentRegionSeq)
-                    p.Add($"snapshots[{id}]: regionSeq {pub.RegionSeq} outside 1..{state.CurrentRegionSeq}");
                 if (s.Resources == null || s.OutsideConnections == null) { p.Add($"snapshots[{id}]: null list"); continue; }
 
                 var resIds = new HashSet<string>(StringComparer.Ordinal);
@@ -109,43 +108,6 @@ namespace Regions.Engine
                 if (!defIds.Add(d.ResourceId)) p.Add($"resources[{d.ResourceId}]: duplicate definition");
 
             return p;
-        }
-
-        private static void ValidatePolicies(RegionManifest m, List<string> p)
-        {
-            var policies = m.Parameters.Policies;
-            if (policies == null) return; // a missing optional block means no policies
-            if (policies.ImportTariffs == null || policies.FreightSubsidies == null) { p.Add("policies: a list is null"); return; }
-
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            var tariffResources = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var t in policies.ImportTariffs)
-            {
-                var id = t.PolicyId ?? "";
-                if (id.Length == 0 || !ids.Add(id)) p.Add($"policies[{id}]: empty or duplicate policyId");
-                if (!tariffResources.Add(t.ResourceId)) p.Add($"policies[{id}]: more than one import tariff for {t.ResourceId}");
-                if (!Num.IsFiniteNonNegative(t.AdValoremPercent)) p.Add($"policies[{id}]: adValoremPercent must be finite and >= 0");
-                if (!Num.IsFiniteNonNegative(t.SpecificPerUnit)) p.Add($"policies[{id}]: specificPerUnit must be finite and >= 0");
-            }
-
-            var links = new Dictionary<string, LinkEntry>(StringComparer.Ordinal);
-            foreach (var l in m.Links) if (l.LinkId != null && !links.ContainsKey(l.LinkId)) links[l.LinkId] = l;
-            var subsidyKeys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var s in policies.FreightSubsidies)
-            {
-                var id = s.PolicyId ?? "";
-                if (id.Length == 0 || !ids.Add(id)) p.Add($"policies[{id}]: empty or duplicate policyId");
-                if (!subsidyKeys.Add(s.ResourceId + "\u0000" + s.Mode)) p.Add($"policies[{id}]: more than one freight subsidy for {s.ResourceId} by {s.Mode}");
-                if (!Num.IsFinite(s.PercentOfFreight) || s.PercentOfFreight < 0 || s.PercentOfFreight > 100) p.Add($"policies[{id}]: percentOfFreight must be between 0 and 100");
-                if (!Num.IsFiniteNonNegative(s.BudgetPerGameDay)) p.Add($"policies[{id}]: budgetPerGameDay must be finite and >= 0");
-                if (s.LinkIds == null) continue;
-                if (s.LinkIds.Distinct(StringComparer.Ordinal).Count() != s.LinkIds.Count) p.Add($"policies[{id}]: duplicate linkIds");
-                foreach (var linkId in s.LinkIds)
-                {
-                    if (!links.TryGetValue(linkId, out var link)) p.Add($"policies[{id}]: unknown link {linkId}");
-                    else if (link.Mode != s.Mode) p.Add($"policies[{id}]: link {linkId} is {link.Mode}, the subsidy is for {s.Mode}");
-                }
-            }
         }
     }
 }

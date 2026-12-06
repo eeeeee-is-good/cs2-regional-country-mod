@@ -1,6 +1,5 @@
-# CLAUDE.md "Testing requirements": every commit must pass dotnet build and dotnet test.
-# Runs on three operating systems so replay is also checked across machines (PROTOTYPE_PLAN criterion 2):
-# the pinned-hash tests fail if any OS produces different quote bytes.
+# CLAUDE.md "Testing": every commit must pass dotnet build and dotnet test.
+# Windows only: the game runs on Windows, and nothing here depends on the operating system any more.
 # CS2Integration is not in Regions.sln (it needs the game), so it is not built here.
 name: CI
 
@@ -13,11 +12,7 @@ permissions:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     env:
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"

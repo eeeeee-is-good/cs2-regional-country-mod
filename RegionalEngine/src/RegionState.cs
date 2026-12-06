@@ -5,20 +5,7 @@ using Regions.Contracts;
 
 namespace Regions.Engine
 {
-    /// <summary>A city snapshot as accepted by the region store, together with the RegionSeq it was assigned.</summary>
-    public sealed class PublishedSnapshot
-    {
-        public PublishedSnapshot(CitySnapshot snapshot, int regionSeq)
-        {
-            Snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
-            RegionSeq = regionSeq;
-        }
-
-        public CitySnapshot Snapshot { get; }
-        public int RegionSeq { get; }
-    }
-
-    /// <summary>Engine view of one row of Contracts/resources/resource-ids.v1.json. Only the fields the engine reads.</summary>
+    /// <summary>A good the engine knows, and the modes it can travel by.</summary>
     public sealed class ResourceDefinition
     {
         public ResourceDefinition(string resourceId, IEnumerable<TransportMode> allowedFreightModes)
@@ -29,34 +16,40 @@ namespace Regions.Engine
         }
 
         public string ResourceId { get; }
-        /// <summary>Distinct, sorted in enum order.</summary>
+        /// <summary>Distinct, in enum order.</summary>
         public IReadOnlyList<TransportMode> AllowedFreightModes { get; }
     }
 
+    /// <summary>The goods the model knows. Game names are unverified (V-10).</summary>
+    public static class ResourceTable
+    {
+        public static List<ResourceDefinition> Default() => new List<ResourceDefinition>
+        {
+            // Air is left out for bulk goods: a model choice, not a game rule.
+            new ResourceDefinition("Steel", new[] { TransportMode.Road, TransportMode.Rail, TransportMode.Ship }),
+        };
+    }
+
     /// <summary>
-    /// Everything a quote depends on: the manifest, the latest accepted snapshot per city, the store's
-    /// ingestion counter and the resource table. The engine never reads anything else (no clock, no IO).
-    /// Input order does not matter: the engine sorts everything itself.
+    /// Everything a quote depends on: the region file, each city's latest snapshot and the goods table. The engine
+    /// reads nothing else (no clock, no files). Input order does not matter: the engine sorts everything itself.
     /// </summary>
     public sealed class RegionState
     {
-        public RegionState(RegionManifest manifest, IEnumerable<PublishedSnapshot> latestSnapshots,
-                           int currentRegionSeq, IEnumerable<ResourceDefinition> resources)
+        public RegionState(RegionManifest manifest, IEnumerable<CitySnapshot> snapshots, IEnumerable<ResourceDefinition> resources)
         {
             Manifest = manifest ?? throw new ArgumentNullException(nameof(manifest));
-            LatestSnapshots = (latestSnapshots ?? throw new ArgumentNullException(nameof(latestSnapshots))).ToList();
-            CurrentRegionSeq = currentRegionSeq;
+            Snapshots = (snapshots ?? throw new ArgumentNullException(nameof(snapshots))).ToList();
             Resources = (resources ?? throw new ArgumentNullException(nameof(resources))).ToList();
         }
 
         public RegionManifest Manifest { get; }
         /// <summary>At most one (the latest) snapshot per city.</summary>
-        public IReadOnlyList<PublishedSnapshot> LatestSnapshots { get; }
-        public int CurrentRegionSeq { get; }
+        public IReadOnlyList<CitySnapshot> Snapshots { get; }
         public IReadOnlyList<ResourceDefinition> Resources { get; }
     }
 
-    /// <summary>Thrown when inputs are invalid. The engine fails loudly instead of clamping (log §18.4 #7).</summary>
+    /// <summary>Thrown when inputs are invalid. The engine fails loudly instead of clamping.</summary>
     public sealed class RegionStateException : Exception
     {
         public RegionStateException(IReadOnlyList<string> problems)

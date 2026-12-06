@@ -6,10 +6,9 @@ dies because of the mod).
 
 ## Read first
 - [docs/PLAN.md](docs/PLAN.md): what we're building, what was cut, the steps, the decisions. It wins over older docs.
-- [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md): which game APIs are verified (`V-xx` rows). It becomes
-  `docs/GAME_HOOKS.md` in plan step 1.
-- Older research and plans (the research log, ARCHITECTURE.md, PROTOTYPE_PLAN.md, ECONOMIC_MODEL_PLAN.md) are
-  background only. Read targeted sections (grep the heading); never load the whole 42k-word research log.
+- [docs/GAME_HOOKS.md](docs/GAME_HOOKS.md): which game APIs are verified (`V-xx` rows).
+- [docs/archive/](docs/archive/): the old research log, architecture and plans. Background only. Read targeted
+  sections (grep the heading); never load the whole 42k-word research log.
 
 ## Code
 - Engine, simulator, store, sandbox and tests are pure .NET:

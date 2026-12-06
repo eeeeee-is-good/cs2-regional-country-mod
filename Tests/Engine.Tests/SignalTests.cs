@@ -6,7 +6,7 @@ using Xunit;
 namespace Regions.Engine.Tests;
 
 /// <summary>
-/// Phase 1 applied signals on the golden region (no scarcity): Carford (city-b) buys from Ironvale by rail at 134;
+/// Applied prices on the basic test region (no scarcity): Carford (city-b) buys from Ironvale by rail at 134;
 /// the world offer is 140. Default step: 2% of the producer price (100) = 2 per period.
 /// </summary>
 public class SignalTests
@@ -98,22 +98,6 @@ public class SignalTests
         var b = Of(s, "city-b");
         Assert.Equal((SignalStatus.NoTarget, 134.0), (b.Buy.Status, b.Buy.Applied!.Value));
         Assert.Null(b.Buy.Target);
-    }
-
-    [Fact]
-    public void Reference_price_is_taken_when_a_city_publishes()
-    {
-        var f = Fixture.GoldenBasic();
-        var s = Step(f, null);
-        Assert.Equal((2, 134.0), (Of(s, "city-b").ReferenceRegionSeq!.Value, Of(s, "city-b").ReferenceBuyPrice!.Value));
-        CutCheapSupply(f);
-        s = Step(f, s);                                                  // applied 136, same snapshot: reference unchanged
-        Assert.Equal(134, Of(s, "city-b").ReferenceBuyPrice);
-
-        f.CurrentRegionSeq = 4;                                          // Carford republishes
-        f.Snapshots = f.Snapshots.Select(x => (x.Snapshot, x.Snapshot.CityId == "city-b" ? 4 : x.RegionSeq)).ToList();
-        s = Step(f, s);
-        Assert.Equal((4, 138.0), (Of(s, "city-b").ReferenceRegionSeq!.Value, Of(s, "city-b").ReferenceBuyPrice!.Value));
     }
 
     [Fact]

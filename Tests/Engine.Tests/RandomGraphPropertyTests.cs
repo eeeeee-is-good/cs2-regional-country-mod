@@ -12,7 +12,6 @@ namespace Regions.Engine.Tests;
 public class RandomGraphPropertyTests
 {
     private static readonly TransportMode[] LinkModes = { TransportMode.Road, TransportMode.Rail, TransportMode.Ship, TransportMode.Air };
-    private static readonly LinkStatus[] Statuses = { LinkStatus.Proposed, LinkStatus.Proposed, LinkStatus.Verified, LinkStatus.Broken, LinkStatus.Unresolved };
 
     public static IEnumerable<object[]> Seeds() => Enumerable.Range(0, 300).Select(i => new object[] { i });
 
@@ -25,7 +24,6 @@ public class RandomGraphPropertyTests
         var q = f.Quote(dest: "c0");
         var label = $"seed {seed}";
 
-        Schemas.AssertValid("quote-result.v1.schema.json", ContractJson.ToNode(q), label);
         Assert.Equal(Q.Bytes(q), Q.Bytes(f.Quote(dest: "c0")));
 
         var links = f.Manifest.Links.ToDictionary(l => l.LinkId);
@@ -34,9 +32,9 @@ public class RandomGraphPropertyTests
         foreach (var o in q.Offers)
         {
             if (!o.Eligible) { Assert.Null(o.LandedPrice); continue; }
-            foreach (var v in new[] { o.ProducerPrice, o.Freight, o.Tariff, o.Subsidy, o.LandedPrice })
+            foreach (var v in new[] { o.ProducerPrice, o.ScarcityPremium, o.Freight, o.Tariff, o.LandedPrice })
                 Assert.True(v is double d && double.IsFinite(d) && d >= 0, $"{label}: bad component {v}");
-            Assert.Equal(o.LandedPrice!.Value, o.ProducerPrice!.Value + o.Freight!.Value + o.Tariff!.Value - o.Subsidy!.Value, 9);
+            Assert.Equal(o.LandedPrice!.Value, o.ProducerPrice!.Value + o.ScarcityPremium!.Value + o.Freight!.Value + o.Tariff!.Value, 9);
 
             if (o.OriginKind != OriginKind.City) continue;
 
@@ -70,7 +68,7 @@ public class RandomGraphPropertyTests
         var eligible = q.Offers.Select((o, i) => (o, i)).Where(x => x.o.Eligible).ToList();
         Assert.Equal(eligible.Count == 0 ? null : eligible.OrderBy(x => x.o.LandedPrice).ThenBy(x => x.i).First().i, q.SelectedOfferIndex);
 
-        // §18.4 #3: adding a valid optional route never makes any offer, or the best offer, dearer.
+        // Adding a route never makes any offer, or the best offer, dearer.
         var from = $"c{rng.Next(1, f.Manifest.Cities.Count)}";
         f.Manifest.Links.Add(ScenarioTests.RoadLink("zz-extra", from, "oc-road-0", "c0", "oc-road-1", rng.NextDouble() * 500));
         var after = f.Quote(dest: "c0");
@@ -83,7 +81,7 @@ public class RandomGraphPropertyTests
     }
 
     private static bool Usable(LinkEntry l) =>
-        (l.Status == LinkStatus.Proposed || l.Status == LinkStatus.Verified) && l.Mode != TransportMode.Air;
+        !l.Broken && l.Mode != TransportMode.Air;
 
     private static double? BruteForceCheapest(RegionManifest m, Dictionary<TransportMode, ModeCost> costs, string from, string to)
     {
@@ -110,12 +108,10 @@ public class RandomGraphPropertyTests
     /// </summary>
     private static Fixture RandomRegion(Random rng)
     {
-        var f = Fixture.GoldenBasic(); // reuse golden parameters and resource table
+        var f = Fixture.GoldenBasic(); // reuse its parameters and resource table
         var n = rng.Next(2, 8);
         f.Manifest.Cities = Enumerable.Range(0, n).Select(i => new CityEntry { CityId = $"c{i}", DisplayName = $"City {i}" }).ToList();
-        f.Snapshots = Enumerable.Range(0, n).Select(i => (City($"c{i}", rng), i + 1)).ToList();
-        f.CurrentRegionSeq = n;
-        f.Manifest.Parameters.Staleness.MaxRegionSeqAge = null;
+        f.Snapshots = Enumerable.Range(0, n).Select(i => City($"c{i}", rng)).ToList();
 
         f.Manifest.Links = new List<LinkEntry>();
         var linkCount = rng.Next(0, 2 * n + 1);
@@ -133,7 +129,7 @@ public class RandomGraphPropertyTests
                 Mode = mode,
                 DistanceKm = rng.Next(4) switch { 0 => 0, 1 => 1e6, _ => Math.Round(rng.NextDouble() * 1000, 3) },
                 Bidirectional = rng.Next(3) != 0,
-                Status = Statuses[rng.Next(Statuses.Length)],
+                Broken = rng.Next(4) == 0,
             });
         }
 
@@ -149,7 +145,6 @@ public class RandomGraphPropertyTests
         {
             CityId = id,
             Seq = 1,
-            Producer = new SnapshotProducer { Tool = "CitySimulator", ToolVersion = "property-test" },
             Resources =
             {
                 new ResourceObservation
@@ -158,8 +153,6 @@ public class RandomGraphPropertyTests
                     RealizedOutputPerGameDay = rng.Next(0, 2000),
                     InputUsePerGameDay = rng.Next(0, 1000),
                     CapacityEstimatePerGameDay = rng.Next(3) == 0 ? null : rng.Next(0, 2000),
-                    Confidence = rng.Next(4) == 0 ? Confidence.Provisional : Confidence.Validated,
-                    Source = "synthetic",
                 },
             },
         };
@@ -170,7 +163,6 @@ public class RandomGraphPropertyTests
                     EndpointKey = $"oc-{mode.ToString().ToLowerInvariant()}-{k}",
                     Kind = ConnectionKind.Transport,
                     TransportModes = { mode },
-                    CarriesCargo = true,
                 });
         return s;
     }

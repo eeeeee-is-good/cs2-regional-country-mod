@@ -96,7 +96,7 @@ public class NumericAndValidationTests
     public void Two_snapshots_for_one_city_are_rejected()
     {
         var f = Fixture.GoldenBasic();
-        f.Snapshots.Add((f.City("city-a"), 2));
+        f.Snapshots.Add(f.City("city-a"));
         Assert.Contains(Assert.Throws<RegionStateException>(() => f.Quote()).Problems, p => p.Contains("more than one latest snapshot"));
     }
 
@@ -106,14 +106,6 @@ public class NumericAndValidationTests
         var f = Fixture.GoldenBasic();
         f.Manifest.Cities.RemoveAll(c => c.CityId == "city-c");
         Assert.Contains(Assert.Throws<RegionStateException>(() => f.Quote()).Problems, p => p.Contains("not in the manifest"));
-    }
-
-    [Fact]
-    public void Region_seq_beyond_current_is_rejected()
-    {
-        var f = Fixture.GoldenBasic();
-        f.CurrentRegionSeq = 2; // city-c has regionSeq 3
-        Assert.Throws<RegionStateException>(() => f.Quote());
     }
 
     [Fact]

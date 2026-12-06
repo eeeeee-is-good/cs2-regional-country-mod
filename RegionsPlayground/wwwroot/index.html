@@ -20,9 +20,6 @@
   button { cursor: pointer; }
   button:hover { border-color: var(--accent); }
   button.primary { background: var(--accent); color: #062421; border-color: var(--accent); font-weight: 600; }
-  .badge { padding: 5px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; cursor: pointer; border: 1px solid transparent; }
-  .badge.ok { background: rgba(62,207,142,.15); color: var(--good); border-color: rgba(62,207,142,.4); }
-  .badge.fail { background: rgba(255,107,107,.15); color: var(--bad); border-color: rgba(255,107,107,.4); }
   .layout { display: grid; grid-template-columns: 1fr 400px; height: calc(100% - 56px); }
   @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; height: auto; } }
   .mapwrap { position: relative; overflow: hidden; background: radial-gradient(ellipse at 40% 35%, #18293a, #0b1219 75%); }
@@ -65,7 +62,6 @@
   .slider input[type=range] { padding: 0; width: 100%; accent-color: var(--accent); }
   .forecast-tag { display: inline-block; font-size: 10px; letter-spacing: .8px; padding: 2px 6px; border-radius: 4px; background: rgba(245,184,74,.15); color: var(--warn); margin-left: 6px; vertical-align: 2px; }
   details summary { cursor: pointer; color: var(--muted); }
-  #violations { display: none; margin-top: 8px; font-size: 12px; color: #ffc9c9; }
   .city-label { fill: var(--text); font-size: 15px; font-weight: 600; paint-order: stroke; stroke: #0b1219; stroke-width: 4px; }
   .price-pill { font-size: 13px; font-weight: 700; }
   .link-label { fill: var(--muted); font-size: 12px; paint-order: stroke; stroke: #0b1219; stroke-width: 3px; }
@@ -90,7 +86,6 @@
   <button id="export" title="Download this region as a file">Export</button>
   <button id="import" title="Load a region file">Import</button>
   <input id="importFile" type="file" accept=".json,application/json" hidden>
-  <span id="rules" class="badge ok" title="Click for details">Checking…</span>
 </header>
 <div class="layout">
   <div class="mapwrap">
@@ -101,13 +96,11 @@
     <div class="summary" id="summary"></div>
   </div>
   <aside>
-    <section id="rulesPanel" style="display:none"><h2>Rule check</h2><div id="violations"></div></section>
     <section id="editor"></section>
     <section id="quote"></section>
     <section>
-      <h2>Policies <span class="forecast-tag">FORECAST</span></h2>
+      <h2>Import tariff</h2>
       <div id="policyControls"></div>
-      <div id="policyForecast" style="margin-top:10px"></div>
     </section>
     <section id="timePanel">
       <h2>Over time <span class="forecast-tag sim-tag">SIMULATION</span></h2>
@@ -160,8 +153,7 @@ const MODE_HEX = { Road: "#a7b0bb", Rail: "#f0a03c", Ship: "#3fa7f5", Air: "#b07
 const REASONS = {
   NoPath: "no route to this city",
   ModeIncompatible: "routes exist, but not in a mode steel can use",
-  StaleSnapshot: "supplier data too old",
-  UnknownSupply: "supply unknown (figures not trusted or not measured)",
+  UnknownSupply: "supply unknown (output or local use not reported)",
   NoSupply: "no spare steel to offer",
   NoWorldGateway: "world connection not usable",
   UnknownResource: "steel has no price set",
@@ -219,7 +211,7 @@ async function analyze() {
     analysis = a;
   } catch (e) {
     if (seq !== requestSeq) return;
-    analysis = { errors: [String(e.message || e)], cities: {}, policies: [], violations: [], rulesPassed: false, quotesChecked: 0 };
+    analysis = { errors: [String(e.message || e)], cities: {}, markets: [] };
   }
   save();
   renderMap();
@@ -238,7 +230,6 @@ function setModel(m) {
   model = m;
   // Maps saved before scarcity pricing existed: switch it on with the defaults.
   if (model.scarcityEnabled === undefined) { model.scarcityEnabled = true; model.scarcitySlope = 0.25; model.scarcityCap = 1; }
-  for (const mode of MODES) if (!model.subsidies.some(s => s.mode === mode)) model.subsidies.push({ mode, percent: 0, budget: 5000 });
   selected = null; linkFrom = null; sim = null; simFrozen.clear();
   renderEditor(); renderPolicyControls(); renderSettings();
   changed();
@@ -565,9 +556,7 @@ function renderEditor() {
         <label class="field"><span>Output per day</span><input type="number" min="0" data-f="output" value="${st.output ?? ""}" placeholder="unknown"></label>
         <label class="field"><span>Used locally per day</span><input type="number" min="0" data-f="inputUse" value="${st.inputUse ?? ""}" placeholder="unknown"></label>
         <label class="field"><span>Capacity per day</span><input type="number" min="0" data-f="capacity" value="${st.capacity ?? ""}" placeholder="unknown"></label>
-        <label class="field"><span>How sure are the figures?</span><select data-f="confidence">
-          ${["Validated", "Provisional", "Unknown"].map(v => `<option ${st.confidence === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-        <div class="small muted">Leave a box empty if it is unknown. Unknown is never treated as zero.</div>` : ""}
+        <div class="small muted">Leave a box empty if it is unknown. Unknown is never treated as zero: a city whose output or use is unknown does not sell.</div>` : ""}
       <label class="check"><input type="checkbox" data-f="hasWorld" ${c.worldGatewayKm != null ? "checked" : ""}> Connected to the world market</label>
       ${c.worldGatewayKm != null ? `<label class="field"><span>Distance to the world (km)</span><input type="number" min="0" data-f="worldKm" value="${c.worldGatewayKm}"></label>` : ""}
       <div class="row"><button class="danger" data-action="delete">Delete city</button></div>`;
@@ -589,10 +578,9 @@ $("editor").addEventListener("input", e => {
   if (selected.kind === "city") {
     const c = city(selected.id);
     if (f === "name") c.name = e.target.value;
-    else if (f === "hasSteel") { c.steel = e.target.checked ? { output: 0, inputUse: 0, capacity: null, confidence: "Validated" } : null; renderEditor(); }
+    else if (f === "hasSteel") { c.steel = e.target.checked ? { output: 0, inputUse: 0, capacity: null } : null; renderEditor(); }
     else if (f === "hasWorld") { c.worldGatewayKm = e.target.checked ? 100 : null; renderEditor(); }
     else if (f === "worldKm") c.worldGatewayKm = numOrNull(e.target.value) ?? 0;
-    else if (f === "confidence") c.steel.confidence = e.target.value;
     else c.steel[f] = numOrNull(e.target.value);
   } else {
     const l = link(selected.id);
@@ -632,13 +620,6 @@ function renderResults() {
   $("errors").style.display = errs.length ? "block" : "none";
   $("errors").innerHTML = errs.length ? `<b>Fix these first:</b><br>${errs.map(esc).join("<br>")}` : "";
 
-  // rules badge
-  const badge = $("rules");
-  if (!analysis || errs.length) { badge.className = "badge fail"; badge.textContent = errs.length ? "Invalid input" : "Checking…"; }
-  else if (analysis.rulesPassed) { badge.className = "badge ok"; badge.textContent = `✓ All rules hold (${analysis.quotesChecked} quotes)`; }
-  else { badge.className = "badge fail"; badge.textContent = `✗ ${analysis.violations.length} rule violation(s)`; }
-  $("violations").innerHTML = (analysis?.violations || []).map(esc).join("<br>") || "<span class='muted'>The engine's quotes pass every rule the checker knows: no phantom trade, valid routes, adding routes never raises prices, customs only on foreign steel, subsidies only where they apply, no impossible numbers, every quote labelled as an estimate.</span>";
-
   // summary
   const counts = { regional: 0, world: 0, own: 0, none: 0 };
   for (const c of model.cities) {
@@ -659,7 +640,7 @@ function renderResults() {
     el.innerHTML = `<h2>Steel price</h2><p class="muted">No result yet.</p>`;
   } else {
     const me = analysis.cities[selected.id];
-    const maxLanded = Math.max(1, ...q.offers.filter(o => o.eligible).map(o => o.landedPrice + o.subsidy));
+    const maxLanded = Math.max(1, ...q.offers.filter(o => o.eligible).map(o => o.landedPrice));
     const win = q.selectedOfferIndex != null ? q.offers[q.selectedOfferIndex] : null;
     const producer = hasSurplus(city(selected.id));
     const market = marketFor(selected.id);
@@ -678,61 +659,38 @@ function renderResults() {
     if (!q.offers.length) h += `<p class="muted small">No other city reports steel, and this city has no world connection.</p>`;
     q.offers.forEach((o, i) => {
       const name = o.originKind === "World" ? "World market" : cityName(o.originCityId);
-      const notes = o.originKind === "City" ? (analysis.cities[o.originCityId]?.supplyNotes || []) : [];
       h += `<div class="offer ${i === q.selectedOfferIndex ? "win" : ""} ${o.eligible ? "" : "out"}">
         <div class="top"><span class="name">${esc(name)}</span><span class="price">${o.eligible ? fmt(o.landedPrice) : "–"}</span></div>`;
       if (o.eligible) {
         const pct = v => `${Math.max(0, v) / maxLanded * 100}%`;
-        h += `<div class="bar"><i style="width:${pct(o.producerPrice - 0)};background:#6c7a8c"></i><i style="width:${pct(o.scarcityPremium || 0)};background:#f5b84a"></i><i style="width:${pct(o.freight - o.subsidy)};background:#3fa7f5"></i><i style="width:${pct(o.subsidy)};background:repeating-linear-gradient(45deg,#3ecf8e 0 4px,transparent 4px 7px)"></i><i style="width:${pct(o.tariff)};background:#ff6b6b"></i></div>
-          <div class="reason">${esc(routeText(o))} · producer ${fmt(o.producerPrice)}${o.scarcityPremium ? ` + scarcity ${fmt(o.scarcityPremium)}` : ""} + freight ${fmt(o.freight)}${o.tariff ? ` + customs ${fmt(o.tariff)}` : ""}${o.subsidy ? ` − subsidy ${fmt(o.subsidy)}` : ""}${o.effectiveRegionalOfferPerGameDay != null ? ` · offers ${fmt(o.effectiveRegionalOfferPerGameDay, 0)}/day` : ""}</div>`;
+        h += `<div class="bar"><i style="width:${pct(o.producerPrice - 0)};background:#6c7a8c"></i><i style="width:${pct(o.scarcityPremium || 0)};background:#f5b84a"></i><i style="width:${pct(o.freight)};background:#3fa7f5"></i><i style="width:${pct(o.tariff)};background:#ff6b6b"></i></div>
+          <div class="reason">${esc(routeText(o))} · producer ${fmt(o.producerPrice)}${o.scarcityPremium ? ` + scarcity ${fmt(o.scarcityPremium)}` : ""} + freight ${fmt(o.freight)}${o.tariff ? ` + customs ${fmt(o.tariff)}` : ""}${o.effectiveRegionalOfferPerGameDay != null ? ` · offers ${fmt(o.effectiveRegionalOfferPerGameDay, 0)}/day` : ""}</div>`;
       } else {
         h += `<div class="reason">Excluded: ${esc(REASONS[o.excludedReason] || o.excludedReason)}${o.effectiveRegionalOfferPerGameDay != null ? ` (${fmt(o.effectiveRegionalOfferPerGameDay, 0)}/day)` : ""}</div>`;
       }
-      if (notes.length) h += `<div class="reason">Data: ${esc(notes.join(", "))}</div>`;
       h += `</div>`;
     });
-    h += `<div class="legend" style="margin-top:8px"><span><i style="background:#6c7a8c"></i>producer price</span><span><i style="background:#f5b84a"></i>scarcity</span><span><i style="background:#3fa7f5"></i>freight</span><span><i style="background:#3ecf8e"></i>subsidy</span><span><i style="background:#ff6b6b"></i>customs</span></div>`;
-    if (me?.supplyNotes || me?.effectiveOffer != null || me?.supplyExcluded) {
-      h += `<p class="small muted" style="margin-top:10px">As a supplier: ${me.supplyExcluded ? esc(REASONS[me.supplyExcluded] || me.supplyExcluded) : `offers ${fmt(me.effectiveOffer, 0)} per day to other cities`}${me.supplyNotes?.length ? ` (${esc(me.supplyNotes.join(", "))})` : ""}.</p>`;
+    h += `<div class="legend" style="margin-top:8px"><span><i style="background:#6c7a8c"></i>producer price</span><span><i style="background:#f5b84a"></i>scarcity</span><span><i style="background:#3fa7f5"></i>freight</span><span><i style="background:#ff6b6b"></i>customs</span></div>`;
+    if (me?.effectiveOffer != null || me?.supplyExcluded) {
+      h += `<p class="small muted" style="margin-top:10px">As a supplier: ${me.supplyExcluded ? esc(REASONS[me.supplyExcluded] || me.supplyExcluded) : `offers ${fmt(me.effectiveOffer, 0)} per day to other cities (${esc(me.supplyNote)})`}.</p>`;
     }
     if (market && !producer) h += marketChart(market);
-    h += `<p class="small muted">Trace ${esc(q.provenance.traceId)} · modeled price quote, not a physical trade · applied to game: ${q.appliedToGame ? "yes" : "no"}</p>`;
+    h += `<p class="small muted">A modeled price, not a physical trade. Nothing here is applied to a game.</p>`;
     el.innerHTML = h;
   }
-
-  // policy forecast
-  const pf = analysis?.policies || [];
-  $("policyForecast").innerHTML = pf.length
-    ? `<table><tr><th>Policy</th><th>Exposure</th><th>Budget</th><th>Scale</th><th>Spend</th></tr>${pf.map(p =>
-        `<tr><td>${esc(p.policyId)}</td><td>${fmt(p.exposurePerGameDay, 0)}</td><td>${fmt(p.budgetPerGameDay, 0)}</td><td>${p.scale == null ? "–" : fmt(p.scale, 2)}</td><td>${fmt(p.forecastSpendPerGameDay, 0)}</td></tr>`).join("")}</table>
-       <div class="small muted" style="margin-top:6px">${pf.map(p => `${esc(p.policyId)}: ${esc(p.note)}`).join("<br>")}</div>`
-    : `<div class="small muted">No active policies. Move a slider to add one.</div>`;
 }
-
-$("rules").addEventListener("click", () => {
-  const p = $("rulesPanel"), v = $("violations");
-  const show = p.style.display === "none";
-  p.style.display = show ? "block" : "none"; v.style.display = show ? "block" : "none";
-});
 
 // ---------- policies and settings (rendered on load) ----------
 function renderPolicyControls() {
-  const sub = m => model.subsidies.find(s => s.mode === m);
   $("policyControls").innerHTML = `
-    <div class="small muted">Import tariff on world steel (customs). Never charged on trade between your cities.</div>
-    <div class="slider"><span>Tariff</span><input type="range" min="0" max="100" step="1" data-p="tariff" aria-label="Import tariff percent" value="${model.tariffPercent}"><span data-v="tariff">${model.tariffPercent}%</span></div>
-    <div class="small muted" style="margin-top:10px">Freight subsidies: the state pays a share of the freight on that transport mode, within a daily budget.</div>
-    ${MODES.map(m => `<div class="slider"><span><span class="sw" style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${MODE_HEX[m]}"></span> ${m}</span>
-      <input type="range" min="0" max="100" step="5" data-p="sub-${m}" aria-label="${m} freight subsidy percent" value="${sub(m).percent}"><span data-v="sub-${m}">${sub(m).percent}%</span></div>
-      <div class="field" style="margin-top:0"><span class="small muted">${m} budget per day</span><input type="number" min="0" step="100" data-p="budget-${m}" aria-label="${m} subsidy budget per day" value="${sub(m).budget}"></div>`).join("")}`;
+    <div class="small muted">Customs on world steel. Never charged on trade between your cities.</div>
+    <div class="slider"><span>Tariff</span><input type="range" min="0" max="100" step="1" data-p="tariff" aria-label="Import tariff percent" value="${model.tariffPercent}"><span data-v="tariff">${model.tariffPercent}%</span></div>`;
 }
 
 $("policyControls").addEventListener("input", e => {
   const p = e.target.dataset.p; if (!p) return;
   const v = Number(e.target.value) || 0;
   if (p === "tariff") model.tariffPercent = v;
-  else if (p.startsWith("sub-")) model.subsidies.find(s => s.mode === p.slice(4)).percent = v;
-  else if (p.startsWith("budget-")) model.subsidies.find(s => s.mode === p.slice(7)).budget = Math.max(0, v);
   const label = $("policyControls").querySelector(`[data-v="${p}"]`); if (label) label.textContent = `${v}%`;
   changed();
 });

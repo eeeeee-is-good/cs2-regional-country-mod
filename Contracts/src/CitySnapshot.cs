@@ -2,111 +2,53 @@ using System.Collections.Generic;
 
 namespace Regions.Contracts
 {
+    /// <summary>Version number written in every data file. Bump it when an old file can no longer be read as-is.</summary>
+    public static class DataVersion
+    {
+        public const int Current = 2;
+    }
+
     /// <summary>
-    /// One published observation of a loaded city (schema: schema/city-snapshot.v1.schema.json).
-    /// Written by CS2Integration (or CitySimulator). Immutable once published.
-    /// Nullable numbers mean "unknown / not measured", NEVER zero (log §25.5).
+    /// What one city last reported: one file per city in the region folder, replaced each time the city publishes.
+    /// Written by the mod when a city is saved, or by the simulator. A null number means unknown, never zero.
     /// </summary>
     public sealed class CitySnapshot
     {
-        public int SchemaVersion { get; set; } = SchemaVersions.CitySnapshot;
+        public int Version { get; set; } = DataVersion.Current;
 
-        /// <summary>Region-assigned city id from the manifest. In Prototype 0 the exporter finds it by matching
-        /// RegionManifest.Cities[].SaveRef. That is temporary until in-save identity is verified (V-15).</summary>
+        /// <summary>The city's id in the region file.</summary>
         public string CityId { get; set; } = "";
 
-        /// <summary>Per-city publication sequence, starting at 1, strictly increasing.</summary>
+        /// <summary>How many times this city has published, starting at 1.</summary>
         public int Seq { get; set; }
 
-        /// <summary>The latest seq the exporter saw for this city when it wrote this snapshot; null for the first.
-        /// A mismatch with the store's latest seq means a conflicting/forked publication (log §22.6).</summary>
-        public int? ParentSeq { get; set; }
+        /// <summary>In-game days since the city started; null if not known.</summary>
+        public double? GameDays { get; set; }
 
-        public SnapshotProducer Producer { get; set; } = new SnapshotProducer();
-        public SnapshotProfiles Profiles { get; set; } = new SnapshotProfiles();
-        public GameTime GameTime { get; set; } = new GameTime();
-
-        /// <summary>Length of the in-game window the rates were measured over. null = unknown.</summary>
-        public double? MeasurementWindowGameHours { get; set; }
-
-        /// <summary>Sorted by ResourceId (ordinal), so identical state yields identical bytes.</summary>
+        /// <summary>Sorted by ResourceId.</summary>
         public List<ResourceObservation> Resources { get; set; } = new List<ResourceObservation>();
 
-        /// <summary>Sorted by EndpointKey (ordinal).</summary>
+        /// <summary>Sorted by EndpointKey.</summary>
         public List<OutsideConnectionInfo> OutsideConnections { get; set; } = new List<OutsideConnectionInfo>();
-
-        /// <summary>Informational only. The engine MUST NOT read this (determinism).</summary>
-        public string? ExportedAtUtc { get; set; }
     }
 
-    public sealed class SnapshotProducer
-    {
-        /// <summary>"CS2Integration" or "CitySimulator".</summary>
-        public string Tool { get; set; } = "";
-        public string ToolVersion { get; set; } = "";
-        /// <summary>Game build string as reported by the game; null for synthetic snapshots.</summary>
-        public string? GameBuild { get; set; }
-        /// <summary>SHA-256 (lowercase hex) of the CapabilityReport file in force at export; null if none.</summary>
-        public string? CapabilityReportSha256 { get; set; }
-    }
-
-    /// <summary>Mod profiles that change the meaning of statistics (log §24.3, §25.5).</summary>
-    public sealed class SnapshotProfiles
-    {
-        public MapProfile Map { get; set; } = MapProfile.Unknown;
-        public EconomyProfile Economy { get; set; } = EconomyProfile.Unknown;
-        public MobilityProfile Mobility { get; set; } = MobilityProfile.Unknown;
-        public OccupancyProfile Occupancy { get; set; } = OccupancyProfile.Unknown;
-        public CompanyControlProfile CompanyControl { get; set; } = CompanyControlProfile.Unknown;
-        public FactoryProductionProfile FactoryProduction { get; set; } = FactoryProductionProfile.Unknown;
-        /// <summary>Hash of relevant mod versions + settings; null if not computed.</summary>
-        public string? SettingsFingerprint { get; set; }
-    }
-
-    /// <summary>The city's LOCAL simulated time. Cities' clocks are independent and must not be compared
-    /// across cities (log §8A). Used only to detect rollback within one city.</summary>
-    public sealed class GameTime
-    {
-        /// <summary>In-game days elapsed since city start; null if not determinable (game API unverified).</summary>
-        public double? GameDays { get; set; }
-        /// <summary>Raw simulation frame/tick if available; informational.</summary>
-        public long? RawTick { get; set; }
-    }
-
+    /// <summary>One good in one city, per in-game day. A figure is either known and used, or null and ignored.</summary>
     public sealed class ResourceObservation
     {
-        /// <summary>Project resource id from resources/resource-ids.v1.json (not the game's enum name).</summary>
         public string ResourceId { get; set; } = "";
-        /// <summary>Measured production over the window, per in-game day, in game resource units (V-10). null = unknown.</summary>
         public double? RealizedOutputPerGameDay { get; set; }
-        /// <summary>Measured or estimated local use per in-game day. null = unknown. Do not derive as production - surplus (§14.3).</summary>
         public double? InputUsePerGameDay { get; set; }
-        /// <summary>Conservative sustainable capacity estimate. null = unknown. Not inventory (§25.3).</summary>
+        /// <summary>How much the city could make. null = unknown, so the offer is not capped.</summary>
         public double? CapacityEstimatePerGameDay { get; set; }
         public int? ProducerCompanyCount { get; set; }
-        public Confidence Confidence { get; set; } = Confidence.Unknown;
-        /// <summary>Free-text provenance, e.g. "CityProductionStatistic windowed" or "synthetic".</summary>
-        public string Source { get; set; } = "";
     }
 
     public sealed class OutsideConnectionInfo
     {
-        /// <summary>Opaque, stable per-city key, built by CS2Integration from a position/type fingerprint (V-08).
-        /// NEVER an ECS Entity index/version. Unique within the city.</summary>
+        /// <summary>Stable key for this connection within its city. Never an ECS entity index (V-08).</summary>
         public string EndpointKey { get; set; } = "";
         public ConnectionKind Kind { get; set; }
-        /// <summary>Transport modes for Kind=Transport; empty for utilities. Sorted in enum order.</summary>
+        /// <summary>Modes for Kind=Transport; empty for utilities.</summary>
         public List<TransportMode> TransportModes { get; set; } = new List<TransportMode>();
-        /// <summary>Map-local position in metres. The frame convention is unverified (V-28); null if not read.</summary>
-        public Vector3Metres? PositionMetres { get; set; }
-        public bool? CarriesCargo { get; set; }
-        public bool? CarriesPassengers { get; set; }
-    }
-
-    public sealed class Vector3Metres
-    {
-        public double X { get; set; }
-        public double Y { get; set; }
-        public double Z { get; set; }
     }
 }

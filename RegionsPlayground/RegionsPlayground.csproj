@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <!--
-    Regions Sandbox: a local, browser-based region builder around the real engine (ARCHITECTURE.md "RegionalUI",
+    Regions Sandbox: a local, browser-based region builder around the real engine (docs/archive/ARCHITECTURE.md "RegionalUI",
     map spec M0 standalone atlas). Engine side only: no game references. Listens on localhost only.
     Run it with "dotnet run" in this folder (see README.md), then open http://localhost:5280
   -->
