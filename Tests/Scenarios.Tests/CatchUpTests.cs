@@ -41,7 +41,8 @@ public class CatchUpTests
     [Fact]
     public void A_long_closed_city_catches_up_over_several_loads()
     {
-        var play = Start(s => s.CatchUp.MaxCompanyShare = 0.25);
+        // No new companies during play (economy.minCompanyGrowth 0): only the catch-up moves the count here.
+        var play = Start(s => { s.CatchUp.MaxCompanyShare = 0.25; s.Economy.MinCompanyGrowth = 0; });
         play.Load("carford");
         Estimate(play, "ironvale", c => c.Industries["steel-mill"].Companies = 1);   // three of four should go
         var companies = new List<double>();

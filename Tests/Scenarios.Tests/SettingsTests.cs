@@ -98,7 +98,7 @@ public class SettingsTests
         Assert.All(still.Cities.Values, c => Assert.Equal(0, c.InternalDepartures));
 
         // A fixed company count: no growth and no closures.
-        var fixedCompanies = Corridor(p => { p.Economy.CompanyGrowth = 0; p.Economy.CompanyShrink = 0; }, people: true);
+        var fixedCompanies = Corridor(p => { p.Economy.CompanyGrowth = 0; p.Economy.MinCompanyGrowth = 0; p.Economy.CompanyShrink = 0; }, people: true);
         var before = fixedCompanies.Industry("ironvale").Companies;
         fixedCompanies.Run(40);
         Assert.Equal(before, fixedCompanies.Industry("ironvale").Companies, 9);

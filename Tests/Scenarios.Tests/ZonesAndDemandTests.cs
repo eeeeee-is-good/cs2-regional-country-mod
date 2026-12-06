@@ -197,7 +197,9 @@ public class ZonesAndDemandTests
         s.Publish(City("plainville", 5000, 2500, 150));
         s.Link("l1", "brainy", "oc-road", "plainville", "oc-road", TransportMode.Road, 100);
         var sim = RegionSimulation.From(s);
-        foreach (var c in sim.Cities.Values) c.Zoned.Office = 20;
+        // No land zoned for more homes: the offices can only draw on the graduates each city has (with room for newcomers,
+        // an office's jobs would draw graduates in from abroad wherever it opened; PeopleDynamics.WorkforceCompanies).
+        foreach (var c in sim.Cities.Values) { c.Zoned.Office = 20; c.ZonedHomes = c.Housing; }
         // Both offices are asked for three times what they can make, but only Brainy has free graduates: office demand
         // counts as far as they can staff a new office.
         Assert.All(sim.Cities.Values, c => Assert.Equal(1, PeopleDynamics.IndustryDemand(c, sim.Settings, c.Industries["offices"])));
@@ -207,7 +209,9 @@ public class ZonesAndDemandTests
         var brainy = sim.City("brainy"); var plain = sim.City("plainville");
         string Office(CityModel c) => $"{c.Companies(RegionDefaults.OfficeServices):F2} offices, makes {c.Output(RegionDefaults.OfficeServices):F0}, uses {c.Use(RegionDefaults.OfficeServices):F0}, demand O {c.Demand.Office:F0}";
         _out.WriteLine($"Brainy: {Office(brainy)}; Plainville: {Office(plain)}");
-        Assert.True(brainy.Capacity(RegionDefaults.OfficeServices) > 2.5 * plain.Capacity(RegionDefaults.OfficeServices));
+        // Brainy's offices grow most (about 5.6 to Plainville's 2.8: since new companies open at least
+        // economy.minCompanyGrowth a period, Plainville's one office grows a little on its few free graduates too).
+        Assert.True(brainy.Capacity(RegionDefaults.OfficeServices) > 1.8 * plain.Capacity(RegionDefaults.OfficeServices));
         Assert.True(brainy.Output(RegionDefaults.OfficeServices) > brainy.Use(RegionDefaults.OfficeServices) + 50, "Brainy sells office services to Plainville");
         // Nothing physical moved: the link carried nothing.
         var traffic = new Regions.Engine.LandedCostEngine().Traffic(sim.Scenario.ToState());

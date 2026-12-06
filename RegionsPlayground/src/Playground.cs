@@ -43,6 +43,12 @@ public sealed class GoodAnalysis
     public string SupplyNote { get; set; } = "";
     /// <summary>When the city makes this good: what its inputs cost per unit made, against what it sells for.</summary>
     public List<ProductionCost> Production { get; set; } = new();
+    /// <summary>The city's figures for this good on day 0, as the sandbox worked them out from its population where the
+    /// map leaves them empty (Playground.Snapshot); null = the city does not take part in it.</summary>
+    public double? Output { get; set; }
+    public double? Use { get; set; }
+    public double? Capacity { get; set; }
+    public double? Companies { get; set; }
 }
 
 /// <summary>One industry in one city: its inputs per unit made at today's prices (the engine's first targets), and what
@@ -163,25 +169,92 @@ public static class Playground
             foreach (var mode in model.Links.Where(l => l.A == c.Id || l.B == c.Id).Select(l => l.Mode).Distinct())
                 city.Gate(Gate(mode), mode);
             if (c.WorldGatewayKm != null) city.Gate(WorldGate, TransportMode.Road);
-            foreach (var (good, f) in c.Goods)
-                city.Resource(good, f.Output, f.InputUse, f.Capacity, f.Companies);
-            var snapshot = city.Capture();
-            AddPeople(snapshot, c, model.Settings);
-            if (c.Zoned != null) snapshot.ZonedLand = c.Zoned.Copy();
-            snapshots.Add(snapshot);
+            snapshots.Add(Snapshot(city, c, model.Settings));
         }
 
         return new RegionState(manifest, snapshots);
     }
 
     /// <summary>
-    /// A city's people and homes, when the map sets any of them: the population is split across the groups like their
+    /// A city's figures, worked out from its population where the map leaves them empty (empty is not unknown in the
+    /// sandbox; a figure the map gives is used as it is):
+    ///   - capacity = companies x the industry's capacity per company;
+    ///   - output on day 0 = capacity x the share of it the city's workers can staff (GoodsDynamics.StaffedShare);
+    ///   - use = population x (householdUsePerPerson + businessUsePerPerson) + what its own factories use as inputs.
+    /// A city with any figure worked out uses every good people or businesses use per person (other than the shops'
+    /// goods: shops are set up from its residents' spending) and every input of its factories, and always has people.
+    /// After day 0 everything follows the population: households follow spending, other businesses' use follows the
+    /// people (GoodsDynamics.FollowPopulation), output follows the workers.
+    /// </summary>
+    public static CitySnapshot Snapshot(SyntheticCity city, PlaygroundCity c, ModelParameters settings)
+    {
+        var tied = c.Goods.Values.Any(f => f.InputUse == null || f.Output == null || f.Capacity == null && f.Companies != null)
+                   || c.Goods.Count == 0;
+        if (!tied)
+        {
+            foreach (var (good, f) in c.Goods) city.Resource(good, f.Output, f.InputUse, f.Capacity, f.Companies);
+            return Finish(city.Capture());
+        }
+
+        var gates = city.Capture().OutsideConnections;
+        var population = c.Population ?? settings.PeopleGroups.Sum(g => g.DefaultPopulation);
+        var goods = c.Goods.ToDictionary(kv => kv.Key, kv => new PlaygroundGood
+        {
+            Output = kv.Value.Output, InputUse = kv.Value.InputUse, Capacity = kv.Value.Capacity, Companies = kv.Value.Companies,
+        });
+        IndustryDefinition? Maker(string good) => settings.Industries.FirstOrDefault(i => i.Good == good);
+        double? Capacity(string good, PlaygroundGood f) =>
+            f.Capacity ?? (f.Companies is int n && Maker(good) is { } d ? n * Math.Max(0, d.CapacityPerCompany) : null);
+        // Goods used per person, other than the shops' (set up from spending), and every input of its factories.
+        foreach (var g in settings.Goods.Where(g => g.HouseholdUsePerPerson + g.BusinessUsePerPerson > 0
+                                                    && settings.Industries.All(i => i.Good != g.Id || i.Zone != ZoneType.Commercial)))
+            goods.TryAdd(g.Id, new PlaygroundGood());
+        foreach (var (good, f) in goods.ToList())
+            if (Capacity(good, f) > 0 && Maker(good) is { } d)
+                foreach (var input in d.InputsPerUnit.Keys) goods.TryAdd(input, new PlaygroundGood());
+
+        // Output starts at full capacity, then twice: what the workers can staff of it (it barely moves the second time).
+        var output = goods.ToDictionary(kv => kv.Key, kv => kv.Value.Output ?? Capacity(kv.Key, kv.Value) ?? 0);
+        CitySnapshot Build()
+        {
+            var built = new SyntheticCity(c.Id);
+            foreach (var gate in gates) built.Gate(gate.EndpointKey, gate.TransportModes[0]);
+            foreach (var (good, f) in goods.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                var definition = settings.Goods.FirstOrDefault(g => g.Id == good);
+                var chain = goods.Keys.Sum(made => Maker(made)?.InputsPerUnit.TryGetValue(good, out var perUnit) == true ? output[made] * perUnit : 0);
+                var use = f.InputUse ?? population * ((definition?.HouseholdUsePerPerson ?? 0) + (definition?.BusinessUsePerPerson ?? 0)) + chain;
+                built.Resource(good, output[good], use, Capacity(good, f), f.Companies);
+            }
+            return Finish(built.Capture(), forcePeople: true);
+        }
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var model = CityModel.FromSnapshot(Build(), settings);
+            foreach (var (good, f) in goods.Where(kv => kv.Value.Output == null))
+            {
+                var industry = model.Industries.Values.FirstOrDefault(i => i.Good == good);
+                output[good] = industry == null ? 0 : (Capacity(good, f) ?? 0) * GoodsDynamics.StaffedShare(model, settings, industry);
+            }
+        }
+        return Build();
+
+        CitySnapshot Finish(CitySnapshot snapshot, bool forcePeople = false)
+        {
+            AddPeople(snapshot, c, settings, forcePeople);
+            if (c.Zoned != null) snapshot.ZonedLand = c.Zoned.Copy();
+            return snapshot;
+        }
+    }
+
+    /// <summary>
+    /// A city's people and homes, when the map sets any of them (or always, with <paramref name="always"/>): the population is split across the groups like their
     /// default populations; homes and zoned land default as in PeopleDynamics.Attach. Without them the city reports no
     /// people and gets the groups' defaults when the region starts.
     /// </summary>
-    public static void AddPeople(CitySnapshot snapshot, PlaygroundCity c, ModelParameters settings)
+    public static void AddPeople(CitySnapshot snapshot, PlaygroundCity c, ModelParameters settings, bool always = false)
     {
-        if (c.Population == null && c.Homes == null && c.ZonedHomes == null) return;
+        if (!always && c.Population == null && c.Homes == null && c.ZonedHomes == null) return;
         var groups = settings.PeopleGroups.OrderBy(g => g.Id, StringComparer.Ordinal).ToList();
         var defaults = groups.Sum(g => g.DefaultPopulation);
         var population = c.Population ?? defaults;
@@ -321,6 +394,8 @@ public static class Playground
                     var obs = snapshot.Resources.FirstOrDefault(r => r.ResourceId == good.Id);
                     if (obs != null)
                     {
+                        analysis.Output = obs.RealizedOutputPerGameDay; analysis.Use = obs.InputUsePerGameDay;
+                        analysis.Capacity = obs.CapacityEstimatePerGameDay; analysis.Companies = obs.ProducerCompanyCount;
                         analysis.Demand = DemandRule.Deficit(obs) ?? 0;
                         var supply = SupplyRule.Evaluate(obs);
                         analysis.EffectiveOffer = supply.EffectiveOfferPerGameDay;
