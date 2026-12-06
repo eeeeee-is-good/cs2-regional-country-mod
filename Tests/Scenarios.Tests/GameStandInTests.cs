@@ -124,7 +124,7 @@ public class GameStandInTests
         play.Load("ironvale");
         play.Play(5);
         var figures = play.Loaded!.ReadFigures();
-        Assert.Equal(play.Game.Running!.Output("Steel"), figures.Resources.Single().RealizedOutputPerGameDay!.Value, 9);
+        Assert.Equal(play.Game.Running!.Output("Steel"), figures.Resources.Single(r => r.ResourceId == "Steel").RealizedOutputPerGameDay!.Value, 9);
         Assert.Equal(3, figures.People.Count);
         Assert.Equal(play.Game.Running.TotalPopulation(), figures.People.Sum(p => p.Population!.Value), 9);
         // The game's state is not the mod's estimate: the mod rebuilds its estimate from figures when the city is saved.

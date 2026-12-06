@@ -49,7 +49,7 @@ public class SimulationTests
         var sim = Sim("G01");
         sim.Run(5);
         var useBefore = sim.City("carford").Use("Steel");
-        var price = sim.Settings.Goods.Single();
+        var price = sim.Settings.Goods.Single(g => g.Id == "Steel");
         price.WorldPrice = 128 * 1.5;                     // +50%: target 204
         sim.Run(40);
         var series = BuyApplied(sim, "carford");
@@ -120,7 +120,7 @@ public class SimulationTests
         var appliedWhenLeft = sim.History[^1].Of("carford").BuyApplied!.Value;
 
         sim.Frozen.Add("carford");
-        sim.Settings.Goods.Single().WorldPrice = 128 * 1.2;
+        sim.Settings.Goods.Single(g => g.Id == "Steel").WorldPrice = 128 * 1.2;
         sim.Run(30);
         Assert.All(sim.History.Skip(5), r => Assert.Equal(appliedWhenLeft, r.Of("carford").BuyApplied));
         Assert.All(sim.History.Skip(5), r => Assert.True(r.Of("carford").Frozen));
@@ -143,7 +143,7 @@ public class SimulationTests
         var s = Scenarios.Build("G03");
         s.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
         var before = new LandedCostEngine().Markets(s.ToState(), "Steel").Single().Buyers.Single().Demand;
-        s.Manifest.Parameters.Goods.Single().WorldPrice = 1000;
+        s.Manifest.Parameters.Goods.Single(g => g.Id == "Steel").WorldPrice = 1000;
         var after = new LandedCostEngine().Markets(s.ToState(), "Steel").Single().Buyers.Single().Demand;
         Assert.Equal(before, after);
     }

@@ -57,6 +57,8 @@ public static class RandomChainRegions
         var p = RegionDefaults.Chains();
         p.Goods.RemoveAll(g => !Goods.Contains(g.Id));
         p.Industries.RemoveAll(i => !Goods.Contains(i.Good));
+        // Step 9d: no shops or offices here either (their goods are gone), nor the office services factories now use.
+        foreach (var i in p.Industries) foreach (var k in i.InputsPerUnit.Keys.Where(k => !Goods.Contains(k)).ToList()) i.InputsPerUnit.Remove(k);
         foreach (var g in p.Goods) { g.Stage = null; g.HouseholdUsePerPerson = 0; }
         return p;
     }
@@ -134,14 +136,29 @@ public static class RandomChainRegions
 /// car chain somewhere (an ore mine, a steel mill, an oil well, a plastics plant, a car factory), plus farms and food
 /// plants and extra industries at random; cities report people (4,000 to 30,000), and households use food and cars per
 /// person. Some goods get an export price below the producer price, so exports can sell at a loss.
+/// Step 9d: every city then gets shops (sized to its residents' spending) and city services, and one or two cities get
+/// offices making the office services every factory and household uses a little; built with their own generator after
+/// the rest, so the cities, industries and links above are the same as before.
 /// </summary>
 public static class RandomStagedChainRegions
 {
+    /// <summary>The chain settings as they were in step 9c: no shops, offices or office services. The regions are built
+    /// from these, so the seeds keep the regions they had; shops and offices are added afterwards.</summary>
+    public static ModelParameters Step9cChains()
+    {
+        var p = RegionDefaults.Chains();
+        var added = new[] { RegionDefaults.Services, RegionDefaults.OfficeServices };
+        p.Goods.RemoveAll(g => added.Contains(g.Id));
+        p.Industries.RemoveAll(i => added.Contains(i.Good));
+        foreach (var i in p.Industries) foreach (var k in added) i.InputsPerUnit.Remove(k);
+        return p;
+    }
+
     public static RegionScenario Build(int seed)
     {
         var rng = new Random(seed + 90_000);
         var region = new RegionScenario($"staged-{seed}", "random staged chains");
-        var p = RegionDefaults.Chains();
+        var p = Step9cChains();
         p.Scarcity = rng.Next(4) == 0 ? null : new ScarcityRule { PremiumSlope = new[] { 0.1, 0.25, 1.0 }[rng.Next(3)], MaxPremium = new[] { 0.5, 1.0, 2.0 }[rng.Next(3)] };
         p.Congestion = rng.Next(4) == 0 ? null : new CongestionRule { MaxMultiplier = new[] { 2.0, 4.0, 8.0 }[rng.Next(3)] };
         foreach (var c in p.ModeCosts) c.CapacityPerDay = new[] { 1000.0, 3000.0, 6000.0 }[rng.Next(3)];
@@ -196,6 +213,50 @@ public static class RandomStagedChainRegions
         }
         region.WorldGateway("c0", "oc-road", TransportMode.Road, rng.Next(20, 400));   // at least one port
         if (rng.Next(2) == 0) region.WorldGateway($"c{n - 1}", "oc-road", TransportMode.Road, rng.Next(20, 400));
+        AddShopsAndOffices(region, seed, people);
         return region;
+    }
+
+    /// <summary>Step 9d, with its own generator: the full default settings (shops, offices, office services used by the
+    /// factories), and one or two office cities that together make about what the region uses (80% to 120%), each at
+    /// 60% to 95% of its capacity. Every city reports its use of office services: households and its factories' inputs.</summary>
+    private static void AddShopsAndOffices(RegionScenario region, int seed, double[] people)
+    {
+        var rng = new Random(seed + 95_000);
+        var full = RegionDefaults.Chains();
+        var p = region.Manifest.Parameters;
+        p.Goods.Add(full.Goods.Single(g => g.Id == RegionDefaults.Services));
+        p.Goods.Add(full.Goods.Single(g => g.Id == RegionDefaults.OfficeServices));
+        foreach (var i in p.Industries)
+            if (full.Industries.Single(x => x.Id == i.Id).InputsPerUnit.TryGetValue(RegionDefaults.OfficeServices, out var perUnit))
+                i.InputsPerUnit[RegionDefaults.OfficeServices] = perUnit;
+        p.Industries.Add(full.Industries.Single(i => i.Id == "shops"));
+        var offices = full.Industries.Single(i => i.Id == "offices");
+        p.Industries.Add(offices);
+        var good = p.Goods.Single(g => g.Id == RegionDefaults.OfficeServices);
+
+        var snapshots = region.LatestSnapshots.OrderBy(s => s.CityId, StringComparer.Ordinal).ToList();
+        var use = snapshots.Select((s, c) => people[c] * good.HouseholdUsePerPerson + s.Resources.Sum(r =>
+            (r.RealizedOutputPerGameDay ?? 0) * (p.Industries.FirstOrDefault(i => i.Good == r.ResourceId)?.InputsPerUnit.TryGetValue(good.Id, out var x) == true ? x : 0))).ToArray();
+        var hosts = new SortedSet<int> { rng.Next(snapshots.Count) };
+        if (rng.Next(2) == 0) hosts.Add(rng.Next(snapshots.Count));
+        var made = use.Sum() * (0.8 + 0.4 * rng.NextDouble()) / hosts.Count;
+        for (var c = 0; c < snapshots.Count; c++)
+        {
+            double output = 0, capacity = 0; int companies = 0;
+            if (hosts.Contains(c))
+            {
+                var utilisation = 0.6 + 0.35 * rng.NextDouble();
+                companies = Math.Max(1, (int)Math.Round(made / utilisation / offices.CapacityPerCompany));
+                capacity = companies * offices.CapacityPerCompany;
+                output = Math.Round(Math.Min(made, capacity));
+            }
+            snapshots[c].Resources.Add(new ResourceObservation
+            {
+                ResourceId = good.Id, RealizedOutputPerGameDay = output, InputUsePerGameDay = Math.Round(use[c], 1),
+                CapacityEstimatePerGameDay = capacity > 0 ? capacity : null, ProducerCompanyCount = companies,
+            });
+            snapshots[c].Resources.Sort((a, b) => string.CompareOrdinal(a.ResourceId, b.ResourceId));
+        }
     }
 }

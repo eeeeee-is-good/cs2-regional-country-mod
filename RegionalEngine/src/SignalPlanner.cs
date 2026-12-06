@@ -84,6 +84,19 @@ namespace Regions.Engine
 
                 foreach (var city in m.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal))
                 {
+                    if (price?.Local == true)
+                    {
+                        // A local good (the shops' services) is not traded: no price to buy it from elsewhere or to sell it
+                        // at; its users pay the producer price.
+                        prev.TryGetValue(city + "\u0000" + resourceId, out var kept);
+                        var on = active == null || active.Contains(city);
+                        next.Signals.Add(new CitySignal
+                        {
+                            CityId = city, ResourceId = resourceId,
+                            Buy = Move(kept?.Buy, null, maxStep, on), Sell = Move(kept?.Sell, null, maxStep, on),
+                        });
+                        continue;
+                    }
                     var q = engine.Quote(state, new QuoteRequest { DestCityId = city, ResourceId = resourceId });
                     double? buyTarget = q.SelectedOfferIndex is int i ? q.Offers[i].LandedPrice : null;
                     double? sellTarget = markets.TryGetValue(city, out var market) ? market.GatePrice

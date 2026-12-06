@@ -11,11 +11,17 @@ namespace Regions.Contracts
     public static class RegionDefaults
     {
         public const string Steel = "Steel";
+        /// <summary>The shops' services (meals, lodging, entertainment, and the work of selling goods): step 9d.</summary>
+        public const string Services = "Services";
+        /// <summary>Office services, one grouped good (software, finance, media): step 9d.</summary>
+        public const string OfficeServices = "OfficeServices";
 
+        /// <summary>The defaults: steel, and the shops every city with people has (step 9d), with city services per home
+        /// (people.serviceJobsPerHome).</summary>
         public static ModelParameters Parameters() => new ModelParameters
         {
-            Goods = { SteelGood() },
-            Industries = { SteelMill() },
+            Goods = { SteelGood(), ServicesGood() },
+            Industries = { SteelMill(), Shops() },
             PeopleGroups =
             {
                 new PeopleGroup { Id = "basic", Name = "Basic education", DefaultPopulation = 3000 },
@@ -38,13 +44,50 @@ namespace Regions.Contracts
         };
 
         /// <summary>
+        /// Step 9d: the shops' services, one grouped local good (meals, lodging, entertainment, and the work of selling the
+        /// finished goods households buy: a quarter of their value). Sold only where it is made; one unit is worth 10. A
+        /// person uses about one unit a day, plus the retail of the goods they buy. Model inputs, not game values.
+        /// </summary>
+        public static GoodDefinition ServicesGood() => new GoodDefinition
+        {
+            Id = Services, Name = "Services (shops)", ProducerPrice = 10, WorldPrice = 10, PriceSensitivity = 0.3,
+            Stage = GoodStage.Service, Local = true, HouseholdUsePerPerson = 1.0, RetailShare = 0.25,
+        };
+
+        /// <summary>Shops (commercial zone): a shop serves about 250 people a day; 0.09 jobs per unit sold, about 0.1 per person
+        /// in every group (people groups 3:2:1).</summary>
+        public static IndustryDefinition Shops() => new IndustryDefinition
+        {
+            Id = "shops", Name = "Shops", Good = Services, CapacityPerCompany = 250, Zone = ZoneType.Commercial,
+            JobsPerUnit = { ["basic"] = 0.045, ["skilled"] = 0.03, ["graduate"] = 0.015 },
+        };
+
+        /// <summary>Step 9d: office services, weightless (nothing physical moves: no freight, no congestion; V-41), traded
+        /// between cities and with the world, tariffs applying. Households use a little per person, factories a little
+        /// per unit made.</summary>
+        public static GoodDefinition OfficeServicesGood() => new GoodDefinition
+        {
+            Id = OfficeServices, Name = "Office services", ProducerPrice = 50, WorldPrice = 60, PriceSensitivity = 0.5,
+            Stage = GoodStage.Service, Weightless = true, HouseholdUsePerPerson = 0.01,
+        };
+
+        /// <summary>Offices (office zone): mostly graduates (0.8 per unit made, of 1.15 jobs).</summary>
+        public static IndustryDefinition Offices() => new IndustryDefinition
+        {
+            Id = "offices", Name = "Offices", Good = OfficeServices, CapacityPerCompany = 100, Zone = ZoneType.Office,
+            JobsPerUnit = { ["basic"] = 0.05, ["skilled"] = 0.3, ["graduate"] = 0.8 },
+        };
+
+        /// <summary>
         /// A region with supply chains, raw goods to parts to finished goods (step 9c):
         ///   grain (raw) -> food (finished): farms and food plants;
         ///   ore (raw) -> steel (part): mines and steel mills;
         ///   oil (raw) -> plastics (part): oil wells and plastics plants;
         ///   steel and plastics -> cars (finished): car factories, a good with two inputs.
         /// People buy the finished goods (food and cars, per person); raw goods and parts are used by factories and other
-        /// businesses. Prices, amounts and jobs are model inputs, not game values.
+        /// businesses. Farms, mines and oil wells are extractors (their own zone). Step 9d: shops (Parameters) and offices
+        /// making office services, used a little by every factory and by households. Prices, amounts and jobs are model
+        /// inputs, not game values.
         /// </summary>
         public static ModelParameters Chains()
         {
@@ -59,14 +102,17 @@ namespace Regions.Contracts
             // A car is a dear, finished good: households cut back a lot when it gets dearer. Its world price is only 10%
             // above the region's, so a car city by a port does not export at a profit (the world pays 440 minus freight).
             Good(p, "Cars", "Cars", 400, 440, 1.0, GoodStage.Finished, perPerson: 0.005);
+            p.Goods.Add(OfficeServicesGood());
             p.Industries.Clear();
-            p.Industries.Add(Industry("farm", "Farm", "Grain", 400, basic: 0.5, skilled: 0.1, graduate: 0));
-            p.Industries.Add(Industry("food-plant", "Food plant", "Food", 300, basic: 0.8, skilled: 0.4, graduate: 0.1, inputs: ("Grain", 1.0)));
-            p.Industries.Add(Industry("ore-mine", "Ore mine", "Ore", 500, basic: 0.6, skilled: 0.2, graduate: 0));
-            p.Industries.Add(Industry("steel-mill", "Steel mill", "Steel", 300, basic: 1.2, skilled: 0.6, graduate: 0.2, inputs: ("Ore", 2.0)));
-            p.Industries.Add(Industry("oil-well", "Oil well", "Oil", 400, basic: 0.4, skilled: 0.2, graduate: 0));
-            p.Industries.Add(Industry("plastics-plant", "Plastics plant", "Plastics", 300, basic: 0.6, skilled: 0.4, graduate: 0.1, inputs: ("Oil", 1.5)));
-            p.Industries.Add(Industry("car-factory", "Car factory", "Cars", 50, basic: 3, skilled: 2, graduate: 1, inputs: new[] { ("Steel", 2.0), ("Plastics", 1.0) }));
+            p.Industries.Add(Extractor(Industry("farm", "Farm", "Grain", 400, basic: 0.5, skilled: 0.1, graduate: 0)));
+            p.Industries.Add(Industry("food-plant", "Food plant", "Food", 300, basic: 0.8, skilled: 0.4, graduate: 0.1, inputs: new[] { ("Grain", 1.0), (OfficeServices, 0.02) }));
+            p.Industries.Add(Extractor(Industry("ore-mine", "Ore mine", "Ore", 500, basic: 0.6, skilled: 0.2, graduate: 0)));
+            p.Industries.Add(Industry("steel-mill", "Steel mill", "Steel", 300, basic: 1.2, skilled: 0.6, graduate: 0.2, inputs: new[] { ("Ore", 2.0), (OfficeServices, 0.05) }));
+            p.Industries.Add(Extractor(Industry("oil-well", "Oil well", "Oil", 400, basic: 0.4, skilled: 0.2, graduate: 0)));
+            p.Industries.Add(Industry("plastics-plant", "Plastics plant", "Plastics", 300, basic: 0.6, skilled: 0.4, graduate: 0.1, inputs: new[] { ("Oil", 1.5), (OfficeServices, 0.05) }));
+            p.Industries.Add(Industry("car-factory", "Car factory", "Cars", 50, basic: 3, skilled: 2, graduate: 1, inputs: new[] { ("Steel", 2.0), ("Plastics", 1.0), (OfficeServices, 0.4) }));
+            p.Industries.Add(Shops());
+            p.Industries.Add(Offices());
             return p;
         }
 
@@ -87,6 +133,8 @@ namespace Regions.Contracts
             foreach (var (g, n) in inputs) i.InputsPerUnit[g] = n;
             return i;
         }
+
+        private static IndustryDefinition Extractor(IndustryDefinition i) { i.Zone = ZoneType.Extraction; return i; }
 
         public static IndustryDefinition SteelMill() => new IndustryDefinition
         {

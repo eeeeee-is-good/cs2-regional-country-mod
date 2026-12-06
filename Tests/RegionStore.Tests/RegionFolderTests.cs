@@ -111,7 +111,7 @@ public sealed class RegionFolderTests : IDisposable
         var reopened = RegionFolder.Open(folder.Root);
         var second = reopened.AdvancePeriod(active: new HashSet<string> { "ironvale" });
         Assert.Equal(2, second.Period);
-        Assert.Equal(SignalStatus.Frozen, second.Signals.Single(s => s.CityId == "carford").Buy.Status);
+        Assert.Equal(SignalStatus.Frozen, second.Signals.Single(s => s.CityId == "carford" && s.ResourceId == "Steel").Buy.Status);
         Assert.Equal(RegionJson.ToBytes(second), File.ReadAllBytes(reopened.SignalsPath));
     }
 }

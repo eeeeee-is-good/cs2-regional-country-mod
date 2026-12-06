@@ -11,9 +11,16 @@ namespace Regions.Contracts
 
     public enum OriginKind { City, World }
 
-    /// <summary>Where a good sits in a supply chain (plan step 9c). People buy finished goods only; raw goods and parts
-    /// are used by factories (and other businesses, for example construction).</summary>
-    public enum GoodStage { Raw, Part, Finished }
+    /// <summary>Where a good sits in a supply chain (plan step 9c). People buy finished goods and services only; raw goods
+    /// and parts are used by factories (and other businesses, for example construction). Services (step 9d) are sold by
+    /// shops (meals, lodging, entertainment: a local good) or offices (office services: weightless, traded); households
+    /// use them per person and businesses as inputs.</summary>
+    public enum GoodStage { Raw, Part, Finished, Service }
+
+    /// <summary>The kind of zoned land an industry's companies need (plan step 9d), as CS2's zones: extractors (farms,
+    /// mines, oil wells: specialised industry lots), industrial, commercial (shops) and office. Homes are zoned
+    /// separately (ZonedHomes).</summary>
+    public enum ZoneType { Extraction, Industrial, Commercial, Office }
 
     /// <summary>Why an offer cannot be used.</summary>
     public enum ExcludedReason

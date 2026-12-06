@@ -53,22 +53,27 @@ public class PopulationTests
         var sim = SteelTown();
         var town = sim.City("steeltown");
         var start = town.TotalPopulation();
-        var localPerPerson = town.People.Values.ToDictionary(g => g.GroupId, g => g.LocalJobsPerPerson);
-        Assert.All(town.People.Values, g => Assert.Equal(sim.Settings.People.MinLocalJobShare, g.LocalJobsPerPerson, 9)); // the industry covers everyone
+        // The industry covers everyone: local jobs (city services, shops and others) are the minimum share per person, or a
+        // little more (step 9d: city services and shops alone come to about 0.41 per person).
+        double Local(Regions.Mod.GroupState g) => g.OtherJobs + g.ServiceJobs + g.ShopJobs;
+        Assert.All(town.People.Values, g => Assert.InRange(Local(g) / g.Population, sim.Settings.People.MinLocalJobShare - 1e-9, 0.45));
+        var services = town.People.Values.Sum(g => g.ServiceJobs);
 
         var population = new List<double>();
         for (var i = 0; i < 360; i++) { sim.Run(1); population.Add(town.TotalPopulation()); }
         _out.WriteLine($"population {start} -> day 120 {population[119]:F0} -> day 360 {population[^1]:F0}; mill output {sim.Industry("steeltown").Output:F0}");
 
         Assert.True(sim.Industry("steeltown").Output < 2000, "the mill shrinks to what it can sell");
-        // It never empties out: the old model went 6000 -> 366 in 120 days. Kept local jobs hold at least
-        // MinLocalJobShare / (1 - EmigrationThreshold) of the start, here 0.44.
+        // It never empties out: the old model went 6000 -> 366 in 120 days. Since step 9d the city services of its homes
+        // stay (homes are never demolished) while shop jobs follow the spending that is left; they hold about
+        // services / (1 - EmigrationThreshold - shop jobs per person) of the start.
         Assert.True(population[119] > 0.5 * start, $"day 120: {population[119]}");
         Assert.True(population[^1] > 0.44 * start, $"day 360: {population[^1]}");
         Assert.True(Math.Abs(population[^1] - population[^61]) < 0.01 * start, "the decline has stopped");
-        // Its local jobs are still there: at least the share it started with, per person.
-        Assert.All(town.People.Values, g => Assert.True(g.LocalJobsPerPerson >= localPerPerson[g.GroupId] - 1e-9));
-        Assert.True(town.People.Values.Sum(g => g.OtherJobs) > 0.4 * start * sim.Settings.People.MinLocalJobShare);
+        // Its city services are still there (a few more: homes were built in its first days, while jobs were open); its
+        // shops shrank with the spending.
+        Assert.True(town.People.Values.Sum(g => g.ServiceJobs) >= services - 1e-6);
+        Assert.True(town.People.Values.Sum(g => g.ShopJobs) < 0.7 * 0.09 * start, "shop jobs fell with the people and their spending");
     }
 
     [Fact]
@@ -96,7 +101,10 @@ public class PopulationTests
         var play = PlaySessionTests.Start("corridor", edit: s => s.Effects.CatchUp = false);
         play.Load("carford");
         var game = play.Game.Running!;
-        foreach (var g in game.People.Values) g.LocalJobsPerPerson *= 0.5;      // half the shops close: mass unemployment
+        // The shops and the other local businesses close: mass unemployment. (Before step 9d all local jobs were one
+        // figure per person, and halving it was enough; city services now stay with the homes.)
+        foreach (var g in game.People.Values) g.LocalJobsPerPerson = 0;
+        game.Industries["shops"].Companies = 0;
         var before = game.TotalPopulation();
         play.Play(1);
         Assert.True(before - game.TotalPopulation() > play.Settings.People.MaxDepartureShare * before,
@@ -130,25 +138,33 @@ public class PopulationTests
         Assert.True(homes[49] > 6300 && people[49] > 6000, "homes and people grow with the open jobs");
         Assert.True(homes.Zip(homes.Skip(1)).All(x => x.Second >= x.First - 1e-9), "homes never shrink");
         Assert.True(homes.Zip(homes.Skip(1)).All(x => x.Second - x.First <= sim.Settings.People.HousingGrowth * x.First + 1e-9), "at most HousingGrowth a period");
-        // Growth stops when the open jobs are filled: newcomers bring fewer than one local job each.
-        // (Vacancies close geometrically, so the last few homes trickle in.) Here everyone has a job at about
-        // industry jobs / (1 - local jobs per person), group by group: 8272 people.
+        // Growth stops when the open jobs are filled: newcomers bring fewer than one local job each (other local jobs,
+        // city services for their homes and shop jobs for their spending). (Vacancies close geometrically, so the last
+        // few homes trickle in.) Here everyone has a job at about industry jobs / (1 - local jobs per person), group by
+        // group.
         Assert.True(homes[^1] - homes[^51] < 0.001 * homes[^1], $"homes {homes[^51]} -> {homes[^1]}");
         Assert.True(Math.Abs(people[^1] - people[^51]) < 0.001 * people[^1]);
         Assert.True(town.Vacancies() < 0.001 * people[^1], $"vacancies {town.Vacancies()}");
-        var expected = town.People.Values.Sum(g => PeopleDynamics.IndustryJobs(town, sim.Settings, g.GroupId) / (1 - g.LocalJobsPerPerson));
+        var expected = town.People.Values.Sum(g => Steel(town, sim.Settings, g) / (1 - Local(g) / g.Population));
         Assert.Equal(expected, people[^1], 0.01 * expected);
     }
+
+    /// <summary>A group's local jobs (step 9d): other local businesses, city services and shops.</summary>
+    private static double Local(GroupState g) => g.OtherJobs + g.ServiceJobs + g.ShopJobs;
+    /// <summary>A group's jobs in industry (not shops).</summary>
+    private static double Steel(CityModel c, ModelParameters p, GroupState g) =>
+        PeopleDynamics.IndustryJobs(c, p, g.GroupId) - PeopleDynamics.ShopJobs(c, p, g.GroupId);
 
     [Fact]
     public void Growth_stays_bounded_over_a_long_run()
     {
         var sim = Lonely(zonedHomes: 1e9);
         var town = sim.City("town");
-        foreach (var g in town.People.Values) g.LocalJobsPerPerson = 0.9;   // a city of shops: every newcomer brings 0.9 jobs
+        // A city of shops: every newcomer brings about 0.9 local jobs (others, plus city services and shops).
+        foreach (var g in town.People.Values) g.LocalJobsPerPerson = 0.9 - (g.ServiceJobs + g.ShopJobs) / g.Population;
         sim.Run(3000);
         // Where everyone has a job: people = industry jobs / (1 - local jobs per person), group by group.
-        var bound = town.People.Values.Sum(g => PeopleDynamics.IndustryJobs(town, sim.Settings, g.GroupId) / (1 - g.LocalJobsPerPerson));
+        var bound = town.People.Values.Sum(g => Steel(town, sim.Settings, g) / (1 - Local(g) / g.Population));
         _out.WriteLine($"people {town.TotalPopulation():F0}, homes {town.Housing:F0}, bound {bound:F0}");
         Assert.True(double.IsFinite(town.TotalPopulation()) && town.TotalPopulation() <= 1.05 * Math.Max(bound, 6000));
         var before = town.TotalPopulation();
@@ -177,11 +193,11 @@ public class PopulationTests
         var play = PlaySessionTests.Start("corridor");
         play.Load("ironvale");
         var game = play.Game.Running!;
-        var zoned = game.ZonedHomes; var homes = game.Housing; var space = game.Industries.Values.Single().Space;
+        var zoned = game.ZonedHomes; var homes = game.Housing; var space = game.ZonedLand(ZoneType.Industrial, play.Settings);
         play.Apply(new RegionChange { Good = "Steel", CityId = "ironvale", HomesPercent = 50, IndustryPercent = 20 });
         Assert.Equal(1.5 * zoned, game.ZonedHomes, 6);
         Assert.Equal(homes, game.Housing, 9);                      // zoning builds nothing by itself
-        Assert.Equal(1.2 * space, game.Industries.Values.Single().Space, 6);
+        Assert.Equal(1.2 * space, game.ZonedLand(ZoneType.Industrial, play.Settings), 6);   // industrial land (step 9d)
 
         var save = play.Game.Saves["carford"].City.ZonedHomes;
         var estimate = play.Storage.ReadEstimate("carford")!.ZonedHomes;
@@ -210,13 +226,18 @@ public class PopulationTests
         var defaults = CityModel.FromSnapshot(WithPeople(city.Capture(), p, 12000), p);
         Assert.Equal(12000 * p.People.InitialHousingRatio, defaults.Housing, 6);
         Assert.Equal(defaults.Housing * p.People.ZonedHousingRatio, defaults.ZonedHomes, 6);
-        // Jobs not reported: local jobs make up the employment rate with the industry's jobs, at least MinLocalJobShare.
+        // Jobs not reported: local jobs (step 9d: city services per home, shops, and other local jobs to make up the rest)
+        // make up the employment rate with the industry's jobs, at least MinLocalJobShare.
         var basic = defaults.People["basic"];
-        Assert.Equal(Math.Max(p.People.MinLocalJobShare, (0.95 * 6000 - 600 * 1.2) / 6000), basic.LocalJobsPerPerson, 9);
-        // Reported jobs: local jobs are what the industries do not account for.
+        Assert.Equal(0.3 * defaults.Housing * 0.5, basic.ServiceJobs, 9);              // basic people are half the defaults
+        Assert.Equal(0.045 * defaults.Output(RegionDefaults.Services), basic.ShopJobs, 9);
+        Assert.Equal(Math.Max(p.People.MinLocalJobShare, (0.95 * 6000 - 600 * 1.2) / 6000) - (basic.ServiceJobs + basic.ShopJobs) / 6000,
+                     basic.LocalJobsPerPerson, 9);
+        Assert.Equal(0.95 * 6000, basic.Jobs, 6);
+        // Reported jobs: other local jobs are what the industries, shops and city services do not account for.
         var reported = WithPeople(city.Capture(), p, 12000);
         reported.People.Single(g => g.GroupId == "basic").Jobs = 5000;
-        Assert.Equal((5000 - 600 * 1.2) / 6000, CityModel.FromSnapshot(reported, p).People["basic"].LocalJobsPerPerson, 9);
+        Assert.Equal((5000 - 600 * 1.2 - basic.ServiceJobs - basic.ShopJobs) / 6000, CityModel.FromSnapshot(reported, p).People["basic"].LocalJobsPerPerson, 9);
         // The estimate keeps them through a save: reported again and rebuilt, nothing changes.
         var again = CityModel.FromSnapshot(model.ToSnapshot(WithPeople(city.Capture(), p, 12000), 2, 1), p);
         Assert.Equal(model.ZonedHomes, again.ZonedHomes, 9);
@@ -253,12 +274,17 @@ public class PopulationTests
         // 10000 a day of steel needs 12000 basic workers; the town has 3000.
         var city = CityModel.FromSnapshot(WithPeople(new SyntheticCity("x").Gate("oc-road", TransportMode.Road)
             .Resource("Steel", 10000, 100, 10000, 33).Capture(), p, 6000), p);
-        var mill = city.Industries.Values.Single();
+        var mill = city.Industries.Values.Single(i => i.Good == "Steel");
         var share = GoodsDynamics.StaffedShare(city, p, mill);
-        // basic: 3000 people for 0.4 x 3000 local jobs + 1.2 x 10000 mill jobs.
-        Assert.Equal(3000 / (0.4 * 3000 + 12000), share, 9);
+        // basic: 3000 people for their local jobs (at least 0.4 x 3000: since step 9d city services, shops at what they
+        // sell, and other local jobs) + 1.2 x 10000 mill jobs.
+        var b = city.People["basic"];
+        Assert.True(Local(b) >= 0.4 * 3000 - 1e-9);
+        Assert.Equal(3000 / (Local(b) + 12000), share, 9);
         for (var i = 0; i < 60; i++) GoodsDynamics.Step(city, p, _ => 128, _ => 100);
-        // Output follows its target gradually (Economy.Adjustment), so it settles onto the cap from above.
+        // Output follows its target gradually (Economy.Adjustment), so it settles onto the cap from above. (The shops are
+        // understaffed too and sell less, so the share rises a little: step 9d.)
+        share = GoodsDynamics.StaffedShare(city, p, mill);
         Assert.True(mill.Output <= mill.Capacity * share * (1 + 1e-6), $"{mill.Output} > {mill.Capacity} x {share}");
         Assert.True(mill.Output > 0.95 * mill.Capacity * share, "it settles at what it can staff, not lower");
 
@@ -268,7 +294,7 @@ public class PopulationTests
         // An ordinary city is not held back: it could not staff its spare capacity too, but it can staff what it makes.
         var small = CityModel.FromSnapshot(WithPeople(new SyntheticCity("y").Gate("oc-road", TransportMode.Road)
             .Resource("Steel", 600, 500, 900, 3).Capture(), p, 6000), p);
-        var plant = small.Industries.Values.Single();
+        var plant = small.Industries.Values.Single(i => i.Good == "Steel");
         Assert.True(plant.Capacity * GoodsDynamics.StaffedShare(small, p, plant) > 1.3 * plant.Output);
     }
 
@@ -290,7 +316,13 @@ public class PopulationTests
         s.Link("l1", "big", "oc-rail", "ore", "oc-rail", TransportMode.Rail, 80);     // too far to commute
         s.WorldGateway("big", "oc-road", TransportMode.Road, 150);
         var sim = RegionSimulation.From(s);
-        if (zoneMore) foreach (var ind in sim.City("ore").Industries.Values) ind.Space *= 4;
+        if (zoneMore)
+        {
+            // Four times the land for its mine and mill (step 9d: extraction and industrial zones).
+            var town = sim.City("ore");
+            foreach (var z in new[] { ZoneType.Extraction, ZoneType.Industrial })
+                town.Zoned.Set(z, 4 * town.BuiltLand(z, p) * p.Economy.InitialSpaceRatio);
+        }
         return sim;
     }
 

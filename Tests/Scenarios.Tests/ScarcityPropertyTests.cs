@@ -94,7 +94,7 @@ public class ScarcityPropertyTests
         // city's price is at least the producer price and its premium within the cap; and what a city pays is never
         // more than importing from the world, when it can import.
         var engine = new LandedCostEngine();
-        var basePrice = state.Manifest.Parameters.Goods.Single().ProducerPrice;
+        var basePrice = state.Manifest.Parameters.Goods.Single(g => g.Id == "Steel").ProducerPrice;
         foreach (var city in state.Manifest.Cities)
         {
             var q = engine.Quote(state, new QuoteRequest { DestCityId = city.CityId, ResourceId = "Steel" });

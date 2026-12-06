@@ -18,8 +18,9 @@ namespace Regions.Engine
     public sealed class LandedCostEngine
     {
         /// <summary>0.6.0: simplified model (docs/PLAN.md): no data ageing, subsidies or replay hashes.
-        /// 0.7.0: goods from the settings; congestion and flows (plan step 5).</summary>
-        public const string EngineVersion = "0.7.0";
+        /// 0.7.0: goods from the settings; congestion and flows (plan step 5).
+        /// 0.8.0: weightless goods (no freight, no congestion, any mode) and local goods (never traded): step 9d.</summary>
+        public const string EngineVersion = "0.8.0";
 
         private sealed class Solution
         {
@@ -64,10 +65,10 @@ namespace Regions.Engine
         public double? WorldExportPrice(RegionState state, string cityId, string resourceId)
         {
             var ctx = Context(state, resourceId);
-            if (!ctx.Known) return null;
+            if (!ctx.Known || ctx.Good!.Local) return null;   // a local good is never exported
             foreach (var gw in ctx.Manifest.WorldGateways.OrderBy(g => g.CityId, StringComparer.Ordinal).ThenBy(g => g.EndpointKey, StringComparer.Ordinal))
             {
-                if (!ctx.Good!.Modes.Contains(gw.Mode) || !ctx.Costs.ContainsKey(gw.Mode)
+                if (!ctx.CarriedBy(gw.Mode) || !ctx.Costs.ContainsKey(gw.Mode)
                     || !RouteGraph.EndpointCarries(ctx.Latest, gw.CityId, gw.EndpointKey, gw.Mode)) continue;
                 if (gw.CityId == cityId || ctx.RouteBetween(cityId, gw.CityId) != null) return ExportPriceOf(ctx.Good);
             }
@@ -119,6 +120,8 @@ namespace Regions.Engine
         {
             var m = ctx.Manifest;
             var offers = new List<Offer>();
+            // A local good (the shops' services) is sold only where it is made: nothing is offered to another city.
+            if (ctx.Good?.Local == true) return (offers, null);
 
             // One offer per supplier city whose latest snapshot reports this good, ordered by city id.
             foreach (var city in m.Cities.OrderBy(c => c.CityId, StringComparer.Ordinal))
@@ -160,9 +163,11 @@ namespace Regions.Engine
             offer.EffectiveRegionalOfferPerGameDay = supply.EffectiveOfferPerGameDay;
             if (supply.ExcludedReason != null) return Exclude(offer, supply.ExcludedReason.Value);
 
+            // Trade between the region's cities pays no customs. Scarcity raises the supplier's price. A weightless good
+            // travels nowhere: no freight, no congestion, no path (so it puts nothing on a link).
+            if (ctx.Good!.Weightless) return Price(offer, ctx.Good.ProducerPrice, ctx.PremiumOf(origin), 0, 0, tariff: 0);
             offer.Path = route.LinkIds.ToList();
-            // Trade between the region's cities pays no customs. Scarcity raises the supplier's price.
-            return Price(offer, ctx.Good!.ProducerPrice, ctx.PremiumOf(origin), route.BaseCost, route.Congestion, tariff: 0);
+            return Price(offer, ctx.Good.ProducerPrice, ctx.PremiumOf(origin), route.BaseCost, route.Congestion, tariff: 0);
         }
 
         // World offers: UnknownResource, then NoWorldGateway (connection or mode cost missing), then ModeIncompatible.
@@ -174,7 +179,10 @@ namespace Regions.Engine
             if (!ctx.Known) return Exclude(offer, ExcludedReason.UnknownResource);
             if (!ctx.Costs.TryGetValue(gw.Mode, out var cost) || !RouteGraph.EndpointCarries(ctx.Latest, gw.CityId, gw.EndpointKey, gw.Mode))
                 return Exclude(offer, ExcludedReason.NoWorldGateway);
-            if (!ctx.Good!.Modes.Contains(gw.Mode)) return Exclude(offer, ExcludedReason.ModeIncompatible);
+            if (!ctx.CarriedBy(gw.Mode)) return Exclude(offer, ExcludedReason.ModeIncompatible);
+            var world = ctx.Good!.WorldPrice;
+            // Weightless (office services, V-41): bought from the connection with no truck, no freight and no congestion.
+            if (ctx.Good.Weightless) return Price(offer, world, scarcity: 0, 0, 0, tariff: ctx.TariffFor(world));
 
             var freight = cost.FixedCost + cost.CostPerKm * gw.DistanceKm;
             if (!Num.IsFinite(freight))
@@ -186,7 +194,6 @@ namespace Regions.Engine
                 freight += inland.BaseCost;
                 congestion += inland.Congestion;
             }
-            var world = ctx.Good.WorldPrice;
             // World goods pay customs; regional scarcity never applies to them.
             var priced = Price(offer, world, scarcity: 0, freight, congestion, tariff: ctx.TariffFor(world));
             if (inland != null) priced.Path = inland.LinkIds.ToList();
@@ -264,6 +271,11 @@ namespace Regions.Engine
 
         public bool Known => Good != null;
 
+        /// <summary>Whether the good can use a mode: a weightless good uses any (nothing physical moves).</summary>
+        public bool CarriedBy(TransportMode mode) => Good != null && (Good.Weightless || Good.Modes.Contains(mode));
+
+        private static readonly TransportMode[] AnyMode = (TransportMode[])System.Enum.GetValues(typeof(TransportMode));
+
         public ResourceObservation? Observation(CitySnapshot snapshot) =>
             snapshot.Resources.FirstOrDefault(r => string.Equals(r.ResourceId, ResourceId, StringComparison.Ordinal));
 
@@ -272,7 +284,7 @@ namespace Regions.Engine
         {
             if (Good == null) return null;
             var key = from + "\u0000" + to;
-            if (!_routes.TryGetValue(key, out var route)) _routes[key] = route = Graph.Cheapest(from, to, Good.Modes);
+            if (!_routes.TryGetValue(key, out var route)) _routes[key] = route = Graph.Cheapest(from, to, Good.Weightless ? AnyMode : Good.Modes);
             return route;
         }
 

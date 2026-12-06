@@ -52,7 +52,7 @@ public class PlaySessionTests
         Assert.Equal(7, play.Game.Saves["ironvale"].Day);
         var published = play.Storage.ReadCities().Single(c => c.CityId == "ironvale");
         Assert.Equal((2, 7.0), (published.Seq, published.GameDays!.Value));
-        Assert.Equal(play.Game.Running!.Output("Steel"), published.Resources.Single().RealizedOutputPerGameDay!.Value, 9);
+        Assert.Equal(play.Game.Running!.Output("Steel"), published.Resources.Single(r => r.ResourceId == "Steel").RealizedOutputPerGameDay!.Value, 9);
         Assert.Equal(1, play.Storage.ReadCities().Single(c => c.CityId == "carford").Seq);   // others publish only when played
     }
 
@@ -75,13 +75,13 @@ public class PlaySessionTests
     {
         var play = Start("corridor");
         play.Load("ironvale");
-        var saved = play.Game.Saves["ironvale"].City.Industries.Values.Single().Output;
+        var saved = play.Game.Saves["ironvale"].City.Industries.Values.Single(i => i.Good == "Steel").Output;
         play.Apply(new RegionChange { Good = "Steel", CityId = "ironvale", CapacityPercent = -50 });
         play.Play(20);
         play.Close(save: false);
         Assert.Null(play.Clock.Loaded);
-        Assert.Equal(saved, play.Game.Saves["ironvale"].City.Industries.Values.Single().Output);
-        Assert.Equal(saved, play.Storage.ReadEstimate("ironvale")!.Industries.Values.Single().Output);
+        Assert.Equal(saved, play.Game.Saves["ironvale"].City.Industries.Values.Single(i => i.Good == "Steel").Output);
+        Assert.Equal(saved, play.Storage.ReadEstimate("ironvale")!.Industries.Values.Single(i => i.Good == "Steel").Output);
         Assert.Equal(20, play.Clock.Day);                                       // the region's time still passed
     }
 

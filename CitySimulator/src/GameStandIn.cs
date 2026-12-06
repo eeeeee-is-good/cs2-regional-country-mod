@@ -14,7 +14,10 @@ namespace Regions.Simulator
     ///     the mod limits them;
     ///   - businesses and households react to the prices they face, as in the mod's own city model;
     ///   - homes are built where there is housing demand, on land zoned for homes, by the same rule as closed cities;
-    ///   - understaffed industries make less, as in the mod's own city model (GoodsDynamics.StaffedShare).
+    ///   - understaffed industries make less, as in the mod's own city model (GoodsDynamics.StaffedShare);
+    ///   - companies open into free land of their own zone where that zone's demand is positive, as in CS2: industry for
+    ///     local demand only, shops for residents' spending, offices for demand where graduates are free, extractors
+    ///     whenever a lot is free (PeopleDynamics.BusinessesAndSpending); it reports its demand per zone (V-38).
     /// The mod changes it only through <see cref="IGameCity"/>. Grouped numbers stand in for the real game's buildings
     /// and citizens; the point is that, with an effect off, the city behaves as if the mod were not there.
     /// </summary>
@@ -45,7 +48,7 @@ namespace Regions.Simulator
         /// <summary>The game knows its own companies, so it always reports them.</summary>
         public CitySnapshot ReadFigures()
         {
-            var figures = State.ToSnapshot(_identity, 0, null);
+            var figures = State.ToSnapshot(_identity, 0, null, _settings());
             foreach (var r in figures.Resources)
                 if (State.Industries.Values.Any(i => i.Good == r.ResourceId))
                     r.ProducerCompanyCount = (int)Math.Round(State.Companies(r.ResourceId));
@@ -72,7 +75,7 @@ namespace Regions.Simulator
         public void SetImmigrationLimit(string group, double? peoplePerDay) => Set(ImmigrationLimits, group, peoplePerDay);
         public void SetCommuters(string group, double inbound, double outbound) => Commuters[group] = (Math.Max(0, inbound), Math.Max(0, outbound));
 
-        /// <summary>Whole companies leave; their output goes with them; their buildings stay, empty (Space is unchanged).</summary>
+        /// <summary>Whole companies leave; their output goes with them; their buildings stay, empty (zoned land is unchanged).</summary>
         public void RemoveCompanies(string industryId, int count)
         {
             if (!State.Industries.TryGetValue(industryId, out var ind) || ind.Companies <= 0) return;
@@ -130,10 +133,11 @@ namespace Regions.Simulator
             // Unmodded, people arrive from outside whenever there are jobs and homes; the mod may limit how many.
             // Unmodded departures are not capped: the game decides them.
             PeopleDynamics.Abroad(State, settings.Game.ImmigrationRate, settings.Game.EmigrationThreshold, settings.Game.EmigrationRate,
-                                  settings.People, g => ImmigrationLimits.TryGetValue(g, out var most) ? most : (double?)null);
+                                  g => ImmigrationLimits.TryGetValue(g, out var most) ? most : (double?)null);
             // Where jobs are open and homes are short, homes are built on zoned land.
             PeopleDynamics.BuildHomes(State, settings.People);
-            PeopleDynamics.BusinessesAndSpending(State, settings, g => ExportPrice(g));
+            // The game knows only its own city: its demand is local (no region's purchases).
+            PeopleDynamics.BusinessesAndSpending(State, settings);
             GrowWithRaisedDemand(settings);
         }
 
@@ -148,8 +152,9 @@ namespace Regions.Simulator
                     var groups = settings.PeopleGroups.Select(g => g.Id).ToList();
                     var workersPerCompany = groups.Sum(g => PeopleDynamics.JobsPerUnit(settings, id, g)) * ind.CapacityPerCompany;
                     var byWorkers = workersPerCompany > 0 ? State.People.Values.Sum(g => g.Unemployed) / workersPerCompany : double.PositiveInfinity;
+                    var room = State.FreeLand(CityModel.ZoneOf(settings, id), settings);
                     var add = Math.Min(Math.Min(settings.Economy.CompanyGrowth * Math.Max(1, ind.Companies), demand.TargetCompanies - ind.Companies),
-                                       Math.Min(Math.Max(0, ind.Space - ind.Companies), byWorkers));
+                                       Math.Min(room, byWorkers));
                     if (add > 0)
                     {
                         if (ind.Companies > 0) ind.BaseOutput *= (ind.Companies + add) / ind.Companies;

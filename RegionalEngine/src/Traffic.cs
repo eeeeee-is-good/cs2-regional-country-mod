@@ -64,6 +64,8 @@ namespace Regions.Engine
     /// (method of successive averages), so flows settle where the routes in use cost about the same, and a city may end
     /// up buying from more than one source. A fixed number of rounds in a fixed order: deterministic.
     /// Without congestion, one round: the flows are reported and nothing gets dearer.
+    /// Weightless goods (step 9d) are bought like the others but put nothing on a link or world connection; local goods
+    /// are not traded at all.
     /// </summary>
     public static class TrafficSolver
     {
@@ -109,7 +111,7 @@ namespace Regions.Engine
                 foreach (var good in goods)
                 {
                     var ctx = QuoteContext.Create(state, good, traffic);
-                    if (!ctx.Known) continue;
+                    if (!ctx.Known || ctx.Good!.Local) continue;   // a local good is never traded
                     foreach (var city in m.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal))
                     {
                         if (!ctx.Latest.TryGetValue(city, out var snapshot)) continue;
@@ -119,7 +121,8 @@ namespace Regions.Engine
                         if (selected is not int i) continue;
                         var o = offers[i];
                         foreach (var id in o.Path) linkFlow[id] += need;
-                        if (o.OriginKind == OriginKind.World) gatewayFlow[o.WorldGatewayCityId + "/" + o.WorldGatewayEndpointKey] += need;
+                        // A weightless good has no path and takes no room at a world connection (V-41).
+                        if (o.OriginKind == OriginKind.World && !ctx.Good.Weightless) gatewayFlow[o.WorldGatewayCityId + "/" + o.WorldGatewayEndpointKey] += need;
                         chosen[city + "/" + good] = o.OriginKind == OriginKind.City ? "city:" + o.OriginCityId : "world:" + o.WorldGatewayCityId + "/" + o.WorldGatewayEndpointKey;
                     }
                 }
@@ -157,14 +160,34 @@ namespace Regions.Engine
                 }).ToList();
             }
 
-            // What each city sells to the others: every buyer's need, split over its sources.
+            // What each city sells to the others: every buyer's need, split over its sources. A weightless good (step 9d)
+            // costs the same from every seller in reach (no freight), so what a buyer takes from the region is spread over
+            // the sellers it can reach in proportion to their spare, rather than given to the first in id order.
             var latest = state.Snapshots.ToDictionary(s => s.CityId, StringComparer.Ordinal);
+            var contexts = new Dictionary<string, QuoteContext>(StringComparer.Ordinal);
             foreach (var kv in traffic.Sources)
             {
                 var slash = kv.Key.LastIndexOf('/');
                 var (buyer, good) = (kv.Key.Substring(0, slash), kv.Key.Substring(slash + 1));
                 var obs = latest.TryGetValue(buyer, out var snap) ? snap.Resources.FirstOrDefault(r => r.ResourceId == good) : null;
                 if (obs == null || !(DemandRule.Deficit(obs) is double need) || need <= 0) continue;
+                if (state.Good(good)?.Weightless == true)
+                {
+                    if (!contexts.TryGetValue(good, out var ctx)) contexts[good] = ctx = QuoteContext.Create(state, good, traffic);
+                    var fromRegion = kv.Value.Where(s => s.FromCityId != null).Sum(s => s.Share) * need;
+                    var sellers = m.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal)
+                        .Where(c => c != buyer && latest.ContainsKey(c) && ctx.RouteBetween(c, buyer) != null)
+                        .Select(c => (City: c, Spare: ctx.Observation(latest[c]) is ResourceObservation o && SupplyRule.Evaluate(o).ExcludedReason == null
+                                                          ? SupplyRule.Evaluate(o).EffectiveOfferPerGameDay ?? 0 : 0))
+                        .Where(x => x.Spare > 0).ToList();
+                    var spare = sellers.Sum(x => x.Spare);
+                    foreach (var (seller, s) in sellers)
+                    {
+                        var key = seller + "/" + good;
+                        traffic.RegionalSales[key] = (traffic.RegionalSales.TryGetValue(key, out var v) ? v : 0) + fromRegion * s / spare;
+                    }
+                    continue;
+                }
                 foreach (var share in kv.Value.Where(s => s.FromCityId != null))
                 {
                     var key = share.FromCityId + "/" + good;

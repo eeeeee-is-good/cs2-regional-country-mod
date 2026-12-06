@@ -31,10 +31,10 @@ public class CatchUpTests
         Assert.Equal(1, plan.CompaniesLeave["steel-mill"]);                          // 15% of 4 is under 1: at least one
         Assert.Equal(-1, plan.Remaining.Companies["steel-mill"], 9);                  // the other one waits for a later load
         var mill = play.Game.Running!.Industries["steel-mill"];
-        var space = mill.Space;
+        var space = play.Game.Running.ZonedLand(ZoneType.Industrial, play.Settings);
         play.Play(3);
         Assert.Equal(3, mill.Companies, 9);
-        Assert.Equal(space, mill.Space);                                              // the building stands empty
+        Assert.Equal(space, play.Game.Running.ZonedLand(ZoneType.Industrial, play.Settings));   // the building stands empty: its land stays zoned
         Assert.Equal(-1, play.Clock.Outstanding["ironvale"].Companies["steel-mill"], 9);
     }
 
