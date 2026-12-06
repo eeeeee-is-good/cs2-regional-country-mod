@@ -9,8 +9,9 @@ economic model plans are in [archive/](archive/).
 | 2. Settings and groups | **Done** 2026-12-05. Every number is a setting (`ModelParameters`, defaults in `RegionDefaults`); goods, industries and people groups are lists; cities are grouped models (`CityModel`); the sandbox has a settings editor and a good selector. |
 | 3. Time and play sessions | **Done** 2026-12-05. `PlaySession`: region clock, one loaded city, play days, save, switch, close, changes; closed cities move on as the mod's estimates; runs on the region folder or in memory. Sandbox: Play panel. |
 | 4. Game stand-in and mod split | **Done** 2026-12-05. `RegionMod` project (the mod: city model, storage, `ModRuntime`), reaching the game only through `IGameCity`. `GameCity` stand-in plays the loaded city like unmodded CS2. Effects (import and export prices) switch on and off in the settings, bounded by `maxPriceChange`. |
-| 5. Congestion | Next |
-| 6-13 | Not started |
+| 5. Congestion | **Done** 2026-12-05. Capacities per mode, link and world connection; freight rises with use up to a ceiling; flows and prices solved together (all goods); buying from several sources; congestion shown as its own price part. Sandbox: busy links in red, capacities editable. |
+| 6. People | Next |
+| 7-13 | Not started |
 
 ## Why
 
@@ -107,7 +108,7 @@ random settings within sensible ranges.
 | The world market is always available: no city is ever cut off from a good | Shortages that collapse a city |
 | Freight on a link or world connection never goes above its ceiling, so prices have an upper bound | Runaway prices |
 | Prices move at most a set step per period (default 2% of the producer price) | Sudden shocks |
-| Adding a link or capacity never makes any price higher | Building infrastructure backfiring |
+| More capacity on a link never makes any price higher with congestion alone; with scarcity pricing too, by at most 1% in the tests (a wider road can let more cities compete for the same producer) | Building infrastructure backfiring |
 | Prices and flows settle; a city does not flip back and forth between sources | Oscillation |
 | Moves between cities cancel out, and arrivals from abroad are capped | People appearing from nowhere |
 | Catch-up is capped per load (default: at most 15% of an industry's companies and 10% of households) and spread over the first 3 in-game days. A long-closed city catches up over several loads | A city emptied in one go |

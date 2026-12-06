@@ -55,6 +55,7 @@ public class SettingsTests
     public void A_good_added_in_the_settings_is_priced_on_its_own()
     {
         var model = Playground.Playground.FromScenario(Scenarios.Build("corridor"));
+        model.Settings.Congestion = null; // exact freight
         model.Settings.Goods.Add(new GoodDefinition { Id = "Food", Name = "Food", ProducerPrice = 20, WorldPrice = 40, Modes = { TransportMode.Road } });
         model.Cities.Single(c => c.Id == "midway").Goods["Food"] = new PlaygroundGood { Output = 800, InputUse = 200, Capacity = 1000 };
         model.Cities.Single(c => c.Id == "carford").Goods["Food"] = new PlaygroundGood { Output = 0, InputUse = 300 };
