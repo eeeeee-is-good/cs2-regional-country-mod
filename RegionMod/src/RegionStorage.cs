@@ -27,6 +27,13 @@ namespace Regions.Mod
         /// <summary>People who came into the region from abroad, and who left it, since day 0.</summary>
         public double PeopleFromAbroad { get; set; }
         public double PeopleToAbroad { get; set; }
+        /// <summary>What each city still has to catch up on at its next load, by city id.</summary>
+        public SortedDictionary<string, CatchUpGap> Outstanding { get; set; } = new SortedDictionary<string, CatchUpGap>(StringComparer.Ordinal);
+        /// <summary>The loaded city's catch-up being carried out, if any.</summary>
+        public CatchUpProgress? Progress { get; set; }
+        /// <summary>Newcomers the loaded city is owed by its catch-up, by group: they were already counted in the region
+        /// while it was closed, so their arrival is not taken from other cities again.</summary>
+        public SortedDictionary<string, double> OwedIn { get; set; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
 
         public RegionClock Copy() => new RegionClock
         {
@@ -34,6 +41,18 @@ namespace Regions.Mod
             LoadedPopulation = new SortedDictionary<string, double>(LoadedPopulation, StringComparer.Ordinal),
             MigrantOffers = new SortedDictionary<string, double>(MigrantOffers, StringComparer.Ordinal),
             CommuterLoads = new SortedDictionary<string, double>(CommuterLoads, StringComparer.Ordinal),
+            Outstanding = new SortedDictionary<string, CatchUpGap>(Outstanding.ToDictionary(kv => kv.Key, kv => new CatchUpGap
+            {
+                Companies = new SortedDictionary<string, double>(kv.Value.Companies, StringComparer.Ordinal),
+                People = new SortedDictionary<string, double>(kv.Value.People, StringComparer.Ordinal),
+            }), StringComparer.Ordinal),
+            Progress = Progress == null ? null : new CatchUpProgress
+            {
+                CityId = Progress.CityId, DaysLeft = Progress.DaysLeft,
+                CompaniesLeft = new SortedDictionary<string, int>(Progress.CompaniesLeft, StringComparer.Ordinal),
+                HouseholdsLeft = new SortedDictionary<string, double>(Progress.HouseholdsLeft, StringComparer.Ordinal),
+            },
+            OwedIn = new SortedDictionary<string, double>(OwedIn, StringComparer.Ordinal),
         };
     }
 

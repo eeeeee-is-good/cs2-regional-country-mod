@@ -40,7 +40,15 @@ namespace Regions.Simulator
         /// <summary>Workers of a group coming in from other cities today, and going out to them.</summary>
         public SortedDictionary<string, (double Inbound, double Outbound)> Commuters { get; } = new SortedDictionary<string, (double, double)>(StringComparer.Ordinal);
 
-        public CitySnapshot ReadFigures() => State.ToSnapshot(_identity, 0, null);
+        /// <summary>The game knows its own companies, so it always reports them.</summary>
+        public CitySnapshot ReadFigures()
+        {
+            var figures = State.ToSnapshot(_identity, 0, null);
+            foreach (var r in figures.Resources)
+                if (State.Industries.Values.Any(i => i.Good == r.ResourceId))
+                    r.ProducerCompanyCount = (int)Math.Round(State.Companies(r.ResourceId));
+            return figures;
+        }
 
         public double DefaultImportPrice(string good) => Good(good)?.WorldPrice ?? 0;
         public double DefaultExportPrice(string good) => Good(good)?.ProducerPrice ?? 0;
@@ -49,6 +57,40 @@ namespace Regions.Simulator
         public void SetExportPrice(string good, double? price) => Set(ExportPrices, good, price);
         public void SetImmigrationLimit(string group, double? peoplePerDay) => Set(ImmigrationLimits, group, peoplePerDay);
         public void SetCommuters(string group, double inbound, double outbound) => Commuters[group] = (Math.Max(0, inbound), Math.Max(0, outbound));
+
+        /// <summary>Whole companies leave; their output goes with them; their buildings stay, empty (Space is unchanged).</summary>
+        public void RemoveCompanies(string industryId, int count)
+        {
+            if (!State.Industries.TryGetValue(industryId, out var ind) || ind.Companies <= 0) return;
+            var n = Math.Min(count, Math.Floor(ind.Companies + 1e-9));
+            if (n <= 0) return;
+            var keep = (ind.Companies - n) / ind.Companies;
+            ind.Companies -= n;
+            ind.Output *= keep;
+            ind.BaseOutput *= keep;
+            CompaniesRemoved += n;
+        }
+
+        /// <summary>People move out, the unemployed first; their homes stay, empty (Housing is unchanged).</summary>
+        public void MoveOutHouseholds(string group, double people)
+        {
+            if (!State.People.TryGetValue(group, out var g)) return;
+            var n = Math.Min(Math.Max(0, people), g.Population);
+            var jobless = Math.Min(n, g.Unemployed);
+            g.Population -= n;
+            g.Unemployed -= jobless;
+            g.Employed -= n - jobless;
+            g.Vacancies += n - jobless;
+            State.InternationalDepartures += n;
+            HouseholdsMovedOut += n;
+        }
+
+        public void RaiseDemand(string industryId, double targetCompanies, int days) =>
+            State.RaisedDemand[industryId] = new RaisedDemand { TargetCompanies = targetCompanies, DaysLeft = days };
+
+        /// <summary>Totals of what the mod made happen here, for tests and the panel.</summary>
+        public double CompaniesRemoved { get; private set; }
+        public double HouseholdsMovedOut { get; private set; }
 
         /// <summary>What the city pays for imports of a good today.</summary>
         public double ImportPrice(string good) => ImportPrices.TryGetValue(good, out var p) ? p : DefaultImportPrice(good);
@@ -75,6 +117,31 @@ namespace Regions.Simulator
             PeopleDynamics.Abroad(State, settings.Game.ImmigrationRate, settings.Game.EmigrationThreshold, settings.Game.EmigrationRate,
                                   g => ImmigrationLimits.TryGetValue(g, out var most) ? most : (double?)null);
             PeopleDynamics.BusinessesAndSpending(State, settings, g => ExportPrice(g));
+            GrowWithRaisedDemand(settings);
+        }
+
+        /// <summary>Raised demand makes the game open companies toward the target, where there is room and staff.</summary>
+        private void GrowWithRaisedDemand(ModelParameters settings)
+        {
+            foreach (var id in State.RaisedDemand.Keys.ToList())
+            {
+                var demand = State.RaisedDemand[id];
+                if (State.Industries.TryGetValue(id, out var ind) && ind.Companies < demand.TargetCompanies)
+                {
+                    var groups = settings.PeopleGroups.Select(g => g.Id).ToList();
+                    var workersPerCompany = groups.Sum(g => PeopleDynamics.JobsPerUnit(settings, id, g)) * ind.CapacityPerCompany;
+                    var byWorkers = workersPerCompany > 0 ? State.People.Values.Sum(g => g.Unemployed) / workersPerCompany : double.PositiveInfinity;
+                    var add = Math.Min(Math.Min(settings.Economy.CompanyGrowth * Math.Max(1, ind.Companies), demand.TargetCompanies - ind.Companies),
+                                       Math.Min(Math.Max(0, ind.Space - ind.Companies), byWorkers));
+                    if (add > 0)
+                    {
+                        if (ind.Companies > 0) ind.BaseOutput *= (ind.Companies + add) / ind.Companies;
+                        ind.Companies += add;
+                    }
+                }
+                demand.DaysLeft--;
+                if (demand.DaysLeft <= 0) State.RaisedDemand.Remove(id);
+            }
         }
 
         private GoodDefinition? Good(string id) => _settings().Goods.FirstOrDefault(g => g.Id == id);

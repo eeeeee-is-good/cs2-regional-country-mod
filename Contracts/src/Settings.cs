@@ -91,6 +91,22 @@ namespace Regions.Contracts
         public bool ImmigrationLimit { get; set; } = true;
         /// <summary>Workers commute between the loaded city and linked cities nearby (V-24).</summary>
         public bool Commuters { get; set; } = true;
+        /// <summary>When a city loads, it catches up on what happened while it was closed: companies leave (V-34),
+        /// households move out (V-35), demand is raised for industries that grew (V-21). Limits: catchUp.</summary>
+        public bool CatchUp { get; set; } = true;
+    }
+
+    /// <summary>How far a city may catch up each time it loads. What is left is caught up on later loads.</summary>
+    public sealed class CatchUpRule
+    {
+        /// <summary>Most of an industry's companies that may leave per load (at least one, when any should).</summary>
+        public double MaxCompanyShare { get; set; } = 0.15;
+        /// <summary>Most of a people group that may move out per load.</summary>
+        public double MaxHouseholdShare { get; set; } = 0.10;
+        /// <summary>Companies leaving and households moving out are spread over this many first days.</summary>
+        public int SpreadDays { get; set; } = 3;
+        /// <summary>How long demand stays raised for an industry that grew while the city was closed.</summary>
+        public int DemandBoostDays { get; set; } = 30;
     }
 
     /// <summary>
