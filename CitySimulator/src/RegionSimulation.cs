@@ -100,7 +100,7 @@ namespace Regions.Simulator
 
             var record = new PeriodRecord { Period = Signals.Period };
             foreach (var city in Cities.Values)
-                foreach (var good in city.Goods)
+                foreach (var good in city.Goods())
                 {
                     var s = Signal(city.CityId, good);
                     record.Cities.Add(new CityPeriod
@@ -108,9 +108,9 @@ namespace Regions.Simulator
                         CityId = city.CityId, ResourceId = good, Frozen = !active.Contains(city.CityId),
                         BuyTarget = s?.Buy.Target, BuyApplied = s?.Buy.Applied, SellTarget = s?.Sell.Target, SellApplied = s?.Sell.Applied,
                         Output = city.Output(good), Use = city.Use(good), Capacity = city.Capacity(good), Companies = city.Companies(good),
-                        Population = city.People.Count > 0 ? city.TotalPopulation : (double?)null,
-                        UnemploymentRate = city.People.Count > 0 ? city.UnemploymentRate : (double?)null,
-                        Vacancies = city.People.Count > 0 ? city.Vacancies : (double?)null,
+                        Population = city.People.Count > 0 ? city.TotalPopulation() : (double?)null,
+                        UnemploymentRate = city.People.Count > 0 ? city.UnemploymentRate() : (double?)null,
+                        Vacancies = city.People.Count > 0 ? city.Vacancies() : (double?)null,
                         CommutersOut = city.People.Count > 0 ? city.CommutersOut : (double?)null,
                         CommutersIn = city.People.Count > 0 ? city.CommutersIn : (double?)null,
                     });

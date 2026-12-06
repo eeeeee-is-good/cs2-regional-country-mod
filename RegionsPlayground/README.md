@@ -24,7 +24,7 @@ Then open <http://localhost:5280> in your browser. Stop it with Ctrl+C in the te
 - **On the map:** each city shows the cheapest delivered steel price, from green (as cheap as local production) to red (as expensive as the world market or worse). Producing cities show "makes steel".
 - **Selecting a city** highlights the winning supply route and animates goods along it. The side panel breaks every offer down into producer price, scarcity, freight and customs, or gives the reason it was excluded.
 - **Links you draw** follow the map distance as you drag cities. Type a distance to fix it instead.
-- **Showing** (top right) picks which good the map, the panels and the Over time chart show.
+- **Showing** (top right) picks which good the map, the panels and the Play chart show.
 - **Settings** (bottom of the side panel) lists every number of the model: goods (prices, modes, price sensitivity), industries (capacity per company, jobs per unit by people group), people groups, transport costs, import tariffs, scarcity pricing, the price step, and how businesses, households and people react. Add or remove goods, industries and groups with **+ Add** and **Remove**. Renaming a good's id updates everything that refers to it. A bad number is reported in the red box above the map.
 - **Cities** report figures per good: output, local use, capacity and companies. Pick a good at the top, select a city and tick "Makes or uses …".
 - **Supply and demand** (on by default; "Scarcity pricing" in the settings):
@@ -33,18 +33,18 @@ Then open <http://localhost:5280> in your browser. Stop it with Ctrl+C in the te
   - Selecting a producer shows **its supply and demand chart**: the supply curve, each buyer's demand step at the price where it would switch, and the price where they meet. A table lists who buys, who is on the edge and who goes elsewhere.
   - Selecting a consumer shows how much steel it needs. The orange part of a price bar is the scarcity premium.
   - **Try this:** load G03. Ironvale has 300 spare and Carford needs 500, so Ironvale's price rises to the world ceiling (Carford pays 140). Raise Ironvale's output to 1150 and the price drops to 136.78. Lower Carford's use to 300 and it falls to 134.
-- **Over time** (simulation panel) runs the region period by period with the synthetic simulator (`RegionSimulation`, economic plan Phases 1–4):
-  - Applied prices step toward the engine's target, at most 2% of the producer price per period. Cities react: consumers buy less when steel is dear, producers make more when it sells well.
-  - **Simulate people, jobs and businesses** adds Phase 4: jobs, commuting over links up to 60 km, migration along links, international arrivals and departures, investment in existing industrial space and closures of idle plants.
-  - **Unloaded cities** play period 1, then freeze: their prices and figures stay where they were, and nobody moves in or out. Their lines are dashed.
-  - **Add a change during the run:** in a chosen period, scale the world steel price and one city's steel capacity and use by a percentage (a price shock, a fire, a recession).
-  - Pick what to chart: buying price (applied or target), selling price, steel made, used or capacity, population, unemployment, commuters. The table gives each city's first and last value.
-  - Everything here is synthetic and labelled as such. Nothing is applied to the game. If you edit the map after a run, the panel says so; press Run again.
-  - **Try this:** load G01 (Carford imports at 140). Add a change in period 10 with world price +50 and run 60 periods. Carford's price climbs 2 a period to 204, and its steel use falls. Or load G03 with people on and capacity −30 for Ironvale: capacity drops, then businesses rebuild it while the shortage lasts.
+- **Play** (simulation panel) plays the region the way it will run in the game (`PlaySession`):
+  - **Start from this map** begins day 0. Every city gets a "save" built from its figures and the people groups' default populations.
+  - **Load** a city and **Play days**. Only one city is loaded. Each day the engine prices every city (the loaded one from its live figures, the closed ones from the mod's estimates), applied prices step toward the targets, and every city reacts: the loaded one in the game, the closed ones in the mod's estimates, so they move on too.
+  - **Save** writes the loaded city's save and publishes its figures. **Save and switch** saves, closes and loads another city. **Save and close** leaves nothing loaded.
+  - **Make a change now** scales the world price of the shown good, and one city's capacity and use of it. A change to the loaded city happens in the game; a change to a closed city goes into the mod's estimate.
+  - The chart shows the shown good per day: solid while a city is loaded, dashed while closed (an estimate). Yellow lines mark saves, switches and changes.
+  - Not yet: the game stand-in still behaves like the mod's own model (plan step 4), and a city loads from its own save without catching up on what happened while it was closed (step 7).
+  - **Try this:** load G01, start, load Ironvale, play 10 days. Make a change: world +50. Play 40 days: closed Carford's price climbs 2 a day to 204. Switch to Carford and play on.
 - **Load an example** opens the built-in scenarios (G01–G04, G10, corridor). Your current map is kept in the browser between visits. **Export** and **Import** save it to a file. Maps saved before settings existed (steel only) are converted when opened.
 
 ## How it works
 
-`Playground.cs` turns the map into a real `RegionState`: one synthetic city per map city, one transport gate per mode it uses, and one snapshot each. It then calls `LandedCostEngine.Quote` and `Markets`. **Over time** posts the map to `/api/simulate`, which builds the same region as a `RegionScenario` (`Playground.ToScenario`) and runs `RegionSimulation`, with `PeopleDynamics` when people are on. The server keeps no state: the page posts the whole map and gets the analysis back. `Tests/Scenarios.Tests/PlaygroundTests.cs` checks that the sandbox gives exactly the engine's prices for every built-in scenario.
+`Playground.cs` turns the map into a real `RegionState`: one synthetic city per map city, one transport gate per mode it uses, and one snapshot each. It then calls `LandedCostEngine.Quote` and `Markets`. **Play** posts the map once to `/api/play` ("start"), and from then on the whole play world (the mod's region data and the game's saves) with each action; the server keeps no state. A play session on a real region folder gives the same days (`RegionFolderSessionTests`). `Tests/Scenarios.Tests/PlaygroundTests.cs` checks that the sandbox gives exactly the engine's prices for every built-in scenario.
 
 A city's spare is its output minus its local use, capped by capacity when known; a city whose output or use is left empty (unknown) does not sell. Scarcity pricing follows the rule in [Contracts/README.md](../Contracts/README.md) "How a price is worked out".

@@ -7,7 +7,11 @@ A region is one folder of plain JSON files, outside any save (`RegionFolder.cs`)
   region.json            the region: cities, links, world connections, settings (RegionManifest)
   cities/<cityId>.json   each city's latest figures (CitySnapshot), replaced when the city publishes
   signals.json           applied prices per city and good (SignalState), one region period at a time
+  clock.json             the region's day and which city is loaded (RegionClock)
+  estimates/<cityId>.json  the mod's estimate of each city as it is now (CityModel); closed cities move on here
 ```
+
+`RegionFolder` implements `IRegionStorage`, so a `PlaySession` runs on it exactly as on `MemoryRegionStorage`.
 
 ## Rules
 

@@ -109,6 +109,13 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "Regions.CitySimulator": {
+        "type": "Project",
+        "dependencies": {
+          "Regions.Contracts": "[1.0.0, )",
+          "Regions.RegionalEngine": "[1.0.0, )"
+        }
+      },
       "Regions.Contracts": {
         "type": "Project"
       },
@@ -121,6 +128,7 @@
       "Regions.RegionStore": {
         "type": "Project",
         "dependencies": {
+          "Regions.CitySimulator": "[1.0.0, )",
           "Regions.Contracts": "[1.0.0, )",
           "Regions.RegionalEngine": "[1.0.0, )"
         }

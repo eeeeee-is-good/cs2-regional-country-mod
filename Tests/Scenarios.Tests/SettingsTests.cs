@@ -82,7 +82,7 @@ public class SettingsTests
             p.Industries.Single().JobsPerUnit["apprentice"] = 0.3;
         }, people: true);
         Assert.All(sim.Cities.Values, c => Assert.Equal(4, c.People.Count));
-        Assert.Equal(6500, sim.City("midway").TotalPopulation, 9);
+        Assert.Equal(6500, sim.City("midway").TotalPopulation(), 9);
         sim.Run(20);
         Assert.True(sim.City("ironvale").People["apprentice"].Jobs > sim.City("midway").People["apprentice"].Jobs); // the mill hires them
     }
@@ -121,7 +121,7 @@ public class SettingsTests
         model = Playground.Playground.FromScenario(Scenarios.Build("G03"));
         model.Cities[0].Goods["Wood"] = new PlaygroundGood { Output = 1, InputUse = 1 };
         Assert.Contains(Playground.Playground.Analyze(model).Errors, p => p.Contains("reports 'Wood'"));
-        Assert.NotEmpty(Playground.Playground.Simulate(new SimulationRequest { Model = model, Periods = 5 }).Errors);
+        Assert.NotEmpty(Playground.Playground.Play(new PlayRequest { Action = "start", Model = model }).Errors);
     }
 
     [Fact]

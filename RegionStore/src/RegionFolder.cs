@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Regions.Contracts;
 using Regions.Engine;
+using Regions.Simulator;
 
 namespace Regions.Store;
 
@@ -12,11 +13,13 @@ namespace Regions.Store;
 ///   region.json            RegionManifest: cities, links, world connections, settings
 ///   cities/&lt;cityId&gt;.json  each city's latest CitySnapshot, replaced when the city publishes
 ///   signals.json           applied prices per city and good (SignalState)
+///   clock.json             the region's day, and which city is loaded (RegionClock)
+///   estimates/&lt;id&gt;.json  the mod's own estimate of each city as it is now (CityModel)
 /// </code>
 /// Every write goes to a temporary file first and then replaces the target, so a crash never leaves half a file.
 /// This class never reads or writes anything outside the folder, and never touches a save.
 /// </summary>
-public sealed class RegionFolder
+public sealed class RegionFolder : IRegionStorage
 {
     private RegionFolder(string root) => Root = Path.GetFullPath(root);
 
@@ -25,6 +28,8 @@ public sealed class RegionFolder
     public string CitiesDirectory => Path.Combine(Root, "cities");
     public string CityPath(string cityId) => Path.Combine(CitiesDirectory, cityId + ".json");
     public string SignalsPath => Path.Combine(Root, "signals.json");
+    public string ClockPath => Path.Combine(Root, "clock.json");
+    public string EstimatePath(string cityId) => Path.Combine(Root, "estimates", cityId + ".json");
 
     /// <summary>Creates a new region folder. Refuses a folder that already has files in it: nothing is overwritten.</summary>
     public static RegionFolder Create(string root, RegionManifest manifest)
@@ -49,6 +54,8 @@ public sealed class RegionFolder
     public void WriteRegion(RegionManifest manifest) => AtomicWrite(RegionPath, RegionJson.ToBytes(manifest));
 
     /// <summary>Each city's latest snapshot, in city id order. Cities that have never published are left out.</summary>
+    IReadOnlyList<CitySnapshot> IRegionStorage.ReadCities() => ReadCities();
+
     public List<CitySnapshot> ReadCities()
     {
         if (!Directory.Exists(CitiesDirectory)) return new List<CitySnapshot>();
@@ -89,6 +96,21 @@ public sealed class RegionFolder
     /// <summary>The applied prices, or null before the first period.</summary>
     public SignalState? ReadSignals() => File.Exists(SignalsPath) ? Read<SignalState>(SignalsPath) : null;
 
+    public void WriteSignals(SignalState signals) => AtomicWrite(SignalsPath, RegionJson.ToBytes(signals));
+
+    /// <summary>The region's clock; day 0 with nothing loaded before the first session.</summary>
+    public RegionClock ReadClock() => File.Exists(ClockPath) ? Read<RegionClock>(ClockPath) : new RegionClock();
+
+    public void WriteClock(RegionClock clock) => AtomicWrite(ClockPath, RegionJson.ToBytes(clock));
+
+    public CityModel? ReadEstimate(string cityId) => File.Exists(EstimatePath(cityId)) ? Read<CityModel>(EstimatePath(cityId)) : null;
+
+    public void WriteEstimate(CityModel city)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(EstimatePath(city.CityId))!);
+        AtomicWrite(EstimatePath(city.CityId), RegionJson.ToBytes(city));
+    }
+
     /// <summary>
     /// Moves the region on one period: every active city's applied prices step toward the current targets; inactive
     /// cities stay frozen. Saved safely. The same files and previous state always give the same result.
@@ -96,7 +118,7 @@ public sealed class RegionFolder
     public SignalState AdvancePeriod(ISet<string>? active = null)
     {
         var next = SignalPlanner.Step(ReadSignals(), LoadState(), new LandedCostEngine(), active);
-        AtomicWrite(SignalsPath, RegionJson.ToBytes(next));
+        WriteSignals(next);
         return next;
     }
 

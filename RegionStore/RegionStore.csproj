@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Contracts\Contracts.csproj" />
     <ProjectReference Include="..\RegionalEngine\RegionalEngine.csproj" />
+    <ProjectReference Include="..\CitySimulator\CitySimulator.csproj" />
   </ItemGroup>
 
 </Project>

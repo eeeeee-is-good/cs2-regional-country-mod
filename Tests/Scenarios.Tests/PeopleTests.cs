@@ -28,7 +28,7 @@ public class PeopleTests
         foreach (var p in people)
         {
             Assert.All(p.People.Values, g => Assert.True(g.Population >= -1e-9, $"{p.CityId}: negative population"));
-            Assert.True(p.TotalPopulation <= p.Housing + 1e-6, $"{p.CityId}: {p.TotalPopulation} people in {p.Housing} homes");
+            Assert.True(p.TotalPopulation() <= p.Housing + 1e-6, $"{p.CityId}: {p.TotalPopulation()} people in {p.Housing} homes");
             Assert.All(p.People.Values, g => Assert.True(g.Unemployed >= -1e-9));
             Assert.All(p.People.Values, g => Assert.True(g.Vacancies >= -1e-9));
         }
@@ -37,10 +37,10 @@ public class PeopleTests
             Assert.True(Math.Abs(expected - actual) <= 1e-6 * Math.Max(1, Math.Abs(expected)), $"expected {expected}, got {actual}");
         Close(people.Sum(p => p.InternalArrivals), people.Sum(p => p.InternalDepartures));
         var international = people.Sum(p => p.InternationalArrivals - p.InternationalDepartures);
-        Close(initialTotal + international, people.Sum(p => p.TotalPopulation));
+        Close(initialTotal + international, people.Sum(p => p.TotalPopulation()));
     }
 
-    private static double Total(RegionSimulation sim) => sim.Cities.Values.Sum(p => p.TotalPopulation);
+    private static double Total(RegionSimulation sim) => sim.Cities.Values.Sum(p => p.TotalPopulation());
 
     [Fact]
     public void Unemployment_shock_moves_people_along_links_only()
@@ -49,13 +49,13 @@ public class PeopleTests
         var start = Total(sim);
         sim.Run(10);
         var ironvale = sim.City("ironvale");
-        var before = ironvale.UnemploymentRate;
+        var before = ironvale.UnemploymentRate();
         var consumerBefore = sim.City("ironvale").Uses["Steel"].HouseholdBaseUse;
 
         var mill = sim.Industry("ironvale");                             // the mill halves: jobs go
         mill.Companies *= 0.5; mill.BaseOutput *= 0.5; mill.Space *= 0.5;
         sim.Run(1);
-        Assert.True(ironvale.UnemploymentRate > before + 0.02, $"unemployment {before} -> {ironvale.UnemploymentRate}");
+        Assert.True(ironvale.UnemploymentRate() > before + 0.02, $"unemployment {before} -> {ironvale.UnemploymentRate()}");
         Assert.True(sim.City("ironvale").Uses["Steel"].HouseholdBaseUse < consumerBefore); // less income, less spending
 
         for (var i = 0; i < 30; i++) { sim.Run(1); AssertLedger(sim, start); }
@@ -71,12 +71,12 @@ public class PeopleTests
         var sim = Sim("corridor");
         var carford = sim.City("carford");
         foreach (var g in carford.People.Values) g.OtherJobs += 200;     // a new business park in Carford
-        var midwayPopulation = sim.City("midway").TotalPopulation;
+        var midwayPopulation = sim.City("midway").TotalPopulation();
         sim.Run(1);
         Assert.True(carford.CommutersIn > 0);                              // Midway is 60 km away: workers commute
         Assert.Equal(carford.CommutersIn, sim.City("midway").CommutersOut, 9);
         Assert.Equal(0, sim.City("ironvale").CommutersOut);              // 300 km: too far to commute
-        Assert.True(sim.City("midway").TotalPopulation >= midwayPopulation - sim.City("midway").InternalDepartures - 1e-9);
+        Assert.True(sim.City("midway").TotalPopulation() >= midwayPopulation - sim.City("midway").InternalDepartures - 1e-9);
     }
 
     [Fact]
