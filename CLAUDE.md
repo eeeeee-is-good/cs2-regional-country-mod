@@ -1,66 +1,62 @@
-# CLAUDE.md — CS2 Regional/Country Mod
+# CLAUDE.md: CS2 Regional/Country Mod
 
-The project is designed for two developers, each working with Claude Code. These rules are mandatory for both.
+One developer, working with Claude Code. The mod connects Cities: Skylines II cities into a region or country through
+trade and migration. It must **react to the player's decisions** and **stay stable** (the economy never spirals or
+dies because of the mod).
 
-> **Current staffing (2026-11-06):** only one developer is working on the project for now. A second developer (a friend) is expected to join later, but no date is set. Until then:
-> - The single developer owns **both** tracks (Developer A and Developer B areas) and may edit either.
-> - "PR reviewed by both developers" means self-review of a PR before merge. Keep using short feature branches and PRs, so the second developer can review the history when they join.
-> - Contracts v1 and any Contracts changes made before then stay **provisional** until the second developer has reviewed them.
-> - Keep the A/B ownership split in the docs. It still describes how work divides once the second developer joins.
+## Read first
+- [docs/PLAN.md](docs/PLAN.md): what we're building, what was cut, the steps, the decisions. It wins over older docs.
+- [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md): which game APIs are verified (`V-xx` rows). It becomes
+  `docs/GAME_HOOKS.md` in plan step 1.
+- Older research and plans (the research log, ARCHITECTURE.md, PROTOTYPE_PLAN.md, ECONOMIC_MODEL_PLAN.md) are
+  background only. Read targeted sections (grep the heading); never load the whole 42k-word research log.
 
-## Read order and authority
-1. This file, then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). These are authoritative.
-2. [Contracts/README.md](Contracts/README.md), schemas and golden files. These define the shared data shapes and serialization rules.
-3. [docs/PROTOTYPE_PLAN.md](docs/PROTOTYPE_PLAN.md) for the current task list, and [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md) for what is unverified.
-4. Source research, **targeted reads only. Never load the whole 42k-word log.**
-   - `Cities_Skylines_II_Regional_Country_Mod_Research_Log_v2.0.md`: grep the heading, then read that section.
-   - `Regional_Country_Mod_Map_Architecture_v2.0.md`: read only for region map or terrain work.
-   - `Claude_Code_CS2_Regional_Mod_Handoff_v2.0.md`: the original checklist. It refers to "log v1.9"; v2.0 is current.
+## Code
+- Engine, simulator, store, sandbox and tests are pure .NET:
+  - no reference to `Game.*`, `Colossal.*`, Unity or Harmony;
+  - no clock reads;
+  - no unseeded randomness;
+  - stable iteration order.
+- `CS2Integration/` is the only code that touches the game.
 
-When sources conflict, later log sections win over earlier ones. ARCHITECTURE.md §2 lists what was superseded. **Do not reintroduce** bilateral shipments, escrow, offline save edits, load-time catch-up, RCI-bar overrides, citizen transfers or unverified treasury writes.
-
-| Topic | Log section |
-|---|---|
-| Outside connections, ECS leads | §3.1, §3.6 |
-| Statistics reliability and demand levels | §14.3–14.5 |
-| Taxes and specialization | §15 |
-| Route graph and landed cost | §16 |
-| Policy stacking order | §17.4, §17.10 |
-| Invariants, golden scenarios, traces | §18.4–18.7 |
-| A/B experiment protocol | §19 |
-| Fail-closed adapter, patch-day checks | §21.4–21.5 |
-| Async multiplayer, publication | §22 |
-| Compatibility modes and matrix | §23.4, §24 |
-| Snapshot fields for modded saves | §25.3–25.5 |
-| Migration ledger | §26 |
-| Product and UX scope | §27 |
-
-## Game API rule (most important)
-- Research-log class and field names (`OutsideConnectionData`, `TaxSystem`, …) are **leads from a v1.6.2f1 community decompile, not confirmed APIs.**
-- Before writing code that uses a game type or method: confirm it against the **installed** build (decompile or verified source), record the build, and update its `V-xx` row in ASSUMPTIONS.md. Cite the `V-xx` in a code comment.
-- If a hook cannot be verified, the feature stays in shadow mode or off. Never guess signatures. Never use global price edits as a stand-in for a local hook.
-
-## Boundaries and ownership
-- `Contracts/`, `RegionalEngine/`, `RegionStore/`, `CitySimulator/`, `ScenarioRunner/`: **pure .NET.** They must have no reference to `Game.*`, `Colossal.*`, Unity or Harmony; no clock reads; no unseeded randomness; and deterministic iteration order. Owner: Developer A.
-- `CS2Integration/` is the **only** code that touches the game. Owner: Developer B. In Prototype 0 it is **read-only**, with no Harmony patches and no in-save state.
-- `Contracts/` is jointly owned. Change it only through a PR reviewed by both developers, and bump `schemaVersion` on breaking changes. `null` means unknown, never zero.
-- Do not edit the other developer's area without their agreement.
+## Game API rule
+- Before using a game type or method, confirm it against the installed build (decompile), record it in its `V-xx` row
+  with the build, and cite the `V-xx` in a code comment. Class names from the research are leads, not facts.
+- If a hook can't be verified, the feature only shows information and changes nothing. Never guess signatures. Never
+  use a global price edit in place of a city-local hook.
 
 ## Safety
-- Never modify, move or overwrite a save file. Test only on disposable copies kept **outside Git**, and record their checksums in `testlogs/`.
-- Never commit saves, large binaries or generated telemetry.
-- Region state lives only in the external store, written atomically. It never goes into an unloaded save.
-- Every game-side effect needs a capability check, a bounded magnitude, smoothing and a kill switch, and must fail closed.
-- UI and logs must label estimates as estimates (`reportedAs: ModeledPriceQuoteNotPhysicalTrade`, `appliedToGame`).
-- Third-party plugins and MCP servers are untrusted code. Read them before installing them, and record the decision.
+- Never modify, move or overwrite a save file outside the game. Test only on disposable copies kept outside Git, with
+  checksums in `testlogs/`. Never commit saves, large binaries or telemetry.
+- Game effects happen only in the loaded city, through game systems. Each needs:
+  - a maximum size;
+  - gradual application;
+  - a log entry;
+  - an off switch in the settings;
+  - to turn itself off when a check fails.
+- Catch-up at load is allowed only as companies leaving and households moving out, capped per load. Buildings are
+  never deleted.
+- Still ruled out:
+  - shipping actual goods or moving actual citizens between saves;
+  - editing a closed save;
+  - faking the demand bar;
+  - writing to city money without a verified hook.
+- Label modeled numbers as estimates in the UI and logs.
+- Third-party plugins and MCP servers are untrusted: read them before installing.
+- Test in the game only through the shared test queue (global CLAUDE.md). Never start or close the game yourself.
 
-## Testing requirements
-- Every commit: `dotnet build Regions.sln` and `dotnet test Regions.sln` pass (.NET 8 SDK, pinned by `global.json`). This covers L1 unit and property tests and L2 synthetic scenarios.
-- Engine changes need tests for the invariant they touch (ARCHITECTURE.md §8; log §18.4) and must keep the **replay test** byte-identical.
-- New engine behaviour needs a golden scenario or metamorphic test. Every quote must emit a trace.
-- CS2-side changes need an L3 run on a disposable save, recorded in `testlogs/` with game build, mod versions, save checksum, steps and results. Read-only features must pass G00 (no behaviour change versus vanilla).
-- "It compiles" is never evidence that something works in game.
+## Testing
+- Every commit: `dotnet build Regions.sln` and `dotnet test Regions.sln` pass (.NET 8, pinned by `global.json`).
+- Model changes need a test of the rule they touch. The stability tests (random regions, many periods) must keep
+  passing.
+- Game-side changes need a queued test on a disposable save, recorded in `testlogs/`: game build, mod version, save
+  checksum, steps, result. Compiling is not evidence that something works in the game.
 
 ## Workflow
-- Short feature branches with PR review before merge. Use minimal diffs and no unrelated rewrites. Agree on interfaces before implementing.
-- **After every task, report:** files changed; why; assumptions; actual build and test output; game APIs used with `V-xx` and the build verified against; possible conflicts; how to undo; claims still unverified.
+- Short feature branches with minimal diffs; merge to `main` with `--no-ff` once tests pass.
+- After each task, report:
+  - files changed and why;
+  - the actual build and test output;
+  - game APIs used, with `V-xx` and the build;
+  - claims still unverified;
+  - how to undo.
