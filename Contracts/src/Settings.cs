@@ -65,11 +65,11 @@ namespace Regions.Contracts
         /// <summary>...but only when existing companies are this busy (output / capacity).</summary>
         public double EntryUtilisation { get; set; } = 0.8;
         /// <summary>Most new companies per period, as a share of the existing ones.</summary>
-        public double CompanyGrowth { get; set; } = 0.05;
+        public double CompanyGrowth { get; set; } = 0.02;
         /// <summary>Below this utilisation, companies close.</summary>
         public double ExitUtilisation { get; set; } = 0.6;
         /// <summary>Most closures per period, as a share of the existing companies.</summary>
-        public double CompanyShrink { get; set; } = 0.03;
+        public double CompanyShrink { get; set; } = 0.01;
         /// <summary>Industrial buildings at the start, as a multiple of the companies they hold. New companies need room.</summary>
         public double InitialSpaceRatio { get; set; } = 1.5;
         /// <summary>A city that cannot export keeps this much spare above what it sells (0.1 = 10%), so small changes in

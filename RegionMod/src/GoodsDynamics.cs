@@ -18,6 +18,8 @@ namespace Regions.Mod
         public double Space { get; set; }
         /// <summary>Output when selling at the producer price (the supply curve's anchor).</summary>
         public double BaseOutput { get; set; }
+        /// <summary>What its inputs cost per unit made at the start: output follows changes from it.</summary>
+        public double? ReferenceInputCost { get; set; }
         public double Output { get; set; }
 
         public double Capacity => Companies * CapacityPerCompany;
@@ -85,9 +87,12 @@ namespace Regions.Mod
                 if (capacity <= 0) { ind.Output = 0; continue; }
                 var basePrice = ProducerPrice(ind.Good);
                 var inputs = settings.Industries.FirstOrDefault(i => i.Id == ind.IndustryId)?.InputsPerUnit ?? new Dictionary<string, double>();
-                var normalMargin = basePrice - inputs.Sum(kv => kv.Value * ProducerPrice(kv.Key));
-                var margin = (sell(ind.Good) ?? basePrice) - inputs.Sum(kv => kv.Value * InputPrice(kv.Key));
-                var ratio = normalMargin > 1e-9 ? margin / normalMargin : (sell(ind.Good) ?? basePrice) / Math.Max(basePrice, 1e-9);
+                // Like households, an industry reacts to changes from where it started, not to its starting position: it
+                // makes what it reported, and a rise in what its inputs cost per unit acts like the same fall in its selling
+                // price. (A plant that has always imported its inputs at a high price is not treated as failing on day one.)
+                var inputCost = inputs.Sum(kv => kv.Value * InputPrice(kv.Key));
+                ind.ReferenceInputCost ??= inputCost;
+                var ratio = ((sell(ind.Good) ?? basePrice) - (inputCost - ind.ReferenceInputCost.Value)) / Math.Max(basePrice, 1e-9);
                 var wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(ratio, 1e-9), r.SupplyElasticity));
                 if (sellable?.Invoke(ind.Good) is double most) wanted = Math.Min(wanted, Math.Max(0, most));
                 // An input no offer can bring in is limited to what the city makes of it itself.

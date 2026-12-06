@@ -140,7 +140,7 @@ namespace Regions.Mod
             Industries = new SortedDictionary<string, IndustryState>(Industries.ToDictionary(kv => kv.Key, kv => new IndustryState
             {
                 IndustryId = kv.Value.IndustryId, Good = kv.Value.Good, Companies = kv.Value.Companies, CapacityPerCompany = kv.Value.CapacityPerCompany,
-                Space = kv.Value.Space, BaseOutput = kv.Value.BaseOutput, Output = kv.Value.Output,
+                Space = kv.Value.Space, BaseOutput = kv.Value.BaseOutput, Output = kv.Value.Output, ReferenceInputCost = kv.Value.ReferenceInputCost,
             }), StringComparer.Ordinal),
             Uses = new SortedDictionary<string, GoodUse>(Uses.ToDictionary(kv => kv.Key, kv => new GoodUse
             {
