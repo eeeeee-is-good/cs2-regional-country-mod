@@ -48,6 +48,38 @@ namespace Regions.Contracts
         /// <summary>Demand per zone, -100 to 100: the game's own (V-38, read only) or, in a published estimate, the mod's
         /// ESTIMATE of it. Never written to the game. null = not reported.</summary>
         public ZoneDemand? Demand { get; set; }
+
+        /// <summary>Visiting per day (step 9e): ESTIMATES. From the game the mod only reads them (V-42, read only: tourists
+        /// from the city's Tourism figures, residents away on Travel leisure trips) and never creates visitors. null = not
+        /// reported.</summary>
+        public VisitFigures? Visits { get; set; }
+    }
+
+    /// <summary>
+    /// One city's visiting per day (step 9e), all ESTIMATES. Visitors are not people moving: nobody here counts toward a
+    /// population. The spending figures are already in the reported use of the visit good (VisitRule.Good): SpendingIn is
+    /// added to it, SpendingAway taken off it.
+    /// </summary>
+    public sealed class VisitFigures
+    {
+        /// <summary>Residents on a day trip to another city.</summary>
+        public double? DayTripsOut { get; set; }
+        /// <summary>Residents away on an overnight stay in another city.</summary>
+        public double? OvernightStaysOut { get; set; }
+        /// <summary>Residents of the region's other cities visiting here (day trips and overnight stays).</summary>
+        public double? VisitorsIn { get; set; }
+        /// <summary>Tourists from abroad here.</summary>
+        public double? TouristsIn { get; set; }
+        /// <summary>Units of the visit good bought here by visitors and tourists.</summary>
+        public double? SpendingIn { get; set; }
+        /// <summary>Units of the visit good residents spent away instead of here.</summary>
+        public double? SpendingAway { get; set; }
+
+        public VisitFigures Copy() => new VisitFigures
+        {
+            DayTripsOut = DayTripsOut, OvernightStaysOut = OvernightStaysOut, VisitorsIn = VisitorsIn, TouristsIn = TouristsIn,
+            SpendingIn = SpendingIn, SpendingAway = SpendingAway,
+        };
     }
 
     /// <summary>One number per kind of company land (step 9d). null = not known.</summary>

@@ -11,6 +11,24 @@ namespace Regions.Mod
         public int DaysLeft { get; set; }
     }
 
+    /// <summary>
+    /// One city's visiting this period (step 9e, PeopleDynamics.Visits; the stand-in's own, PeopleDynamics.GameVisits): all
+    /// ESTIMATES, per day. Visitors are not people moving: nobody here counts toward a population.
+    /// </summary>
+    public sealed class VisitState
+    {
+        /// <summary>Residents on a day trip to another city.</summary>
+        public double DayTripsOut { get; set; }
+        /// <summary>Residents away on an overnight stay in another city.</summary>
+        public double OvernightStaysOut { get; set; }
+        /// <summary>Residents of the region's other cities visiting here (day trips and overnight stays).</summary>
+        public double VisitorsIn { get; set; }
+        /// <summary>Tourists from abroad here.</summary>
+        public double TouristsIn { get; set; }
+
+        public VisitState Copy() => new VisitState { DayTripsOut = DayTripsOut, OvernightStaysOut = OvernightStaysOut, VisitorsIn = VisitorsIn, TouristsIn = TouristsIn };
+    }
+
     /// <summary>One group of people in one city (settings: PeopleGroups).</summary>
     public sealed class GroupState
     {
@@ -77,6 +95,8 @@ namespace Regions.Mod
         /// <summary>Raised demand for an industry (by id): companies it should grow to, and days left. Set by the mod in
         /// the loaded city (V-21); the game opens companies toward it where there is room and staff.</summary>
         public SortedDictionary<string, RaisedDemand> RaisedDemand { get; set; } = new SortedDictionary<string, RaisedDemand>(StringComparer.Ordinal);
+        /// <summary>Visiting in the last period (step 9e): ESTIMATES. The spending is on the visit good's GoodUse.</summary>
+        public VisitState Visits { get; set; } = new VisitState();
 
         public IEnumerable<string> Goods() => Industries.Values.Select(i => i.Good).Concat(Uses.Keys).Distinct().OrderBy(g => g, StringComparer.Ordinal);
         public double Output(string good) => Industries.Values.Where(i => i.Good == good).Sum(i => i.Output);
@@ -145,14 +165,32 @@ namespace Regions.Mod
             // Of what the city reported using, its own industries' inputs come first; the rest is split between other
             // businesses and households.
             GoodsDynamics.UpdateChainUse(city, settings);
+            // Step 9e: what visitors bought here and residents spent away is in the reported use of the visit good; it is
+            // kept apart (it is worked out again each period), so it is not taken for the city's own use.
+            var visitGood = settings.Visits?.Good;
+            var visits = snapshot.Visits;
             foreach (var use in city.Uses.Values)
             {
-                var rest = Math.Max(0, (reported.TryGetValue(use.Good, out var r) ? r : 0) - use.ChainUse);
+                var net = use.Good == visitGood && visits != null ? (visits.SpendingIn ?? 0) - (visits.SpendingAway ?? 0) : 0;
+                var rest = Math.Max(0, (reported.TryGetValue(use.Good, out var r) ? r : 0) - net - use.ChainUse);
                 use.BusinessUse = rest * settings.Economy.BusinessShareOfUse;
                 use.HouseholdBaseUse = use.InitialHouseholdUse = use.HouseholdUse = rest * (1 - settings.Economy.BusinessShareOfUse);
             }
 
             if (snapshot.ZonedLand != null) city.Zoned = snapshot.ZonedLand.Copy();
+            if (visits != null)
+            {
+                city.Visits = new VisitState
+                {
+                    DayTripsOut = visits.DayTripsOut ?? 0, OvernightStaysOut = visits.OvernightStaysOut ?? 0,
+                    VisitorsIn = visits.VisitorsIn ?? 0, TouristsIn = visits.TouristsIn ?? 0,
+                };
+                if (visitGood != null && city.Uses.TryGetValue(visitGood, out var visited))
+                {
+                    visited.VisitorSpending = Math.Max(0, visits.SpendingIn ?? 0);
+                    visited.SpendingAway = Math.Max(0, visits.SpendingAway ?? 0);
+                }
+            }
 
             if (snapshot.People.Count > 0)
             {
@@ -190,7 +228,7 @@ namespace Regions.Mod
         public CityModel Clone() => new CityModel
         {
             CityId = CityId, Housing = Housing, ZonedHomes = ZonedHomes, CommutersOut = CommutersOut, CommutersIn = CommutersIn,
-            Zoned = Zoned.Copy(), Demand = Demand.Copy(),
+            Zoned = Zoned.Copy(), Demand = Demand.Copy(), Visits = Visits.Copy(),
             InternalArrivals = InternalArrivals, InternalDepartures = InternalDepartures,
             InternationalArrivals = InternationalArrivals, InternationalDepartures = InternationalDepartures, InitialSpending = InitialSpending,
             RaisedDemand = new SortedDictionary<string, RaisedDemand>(RaisedDemand.ToDictionary(kv => kv.Key,
@@ -204,7 +242,7 @@ namespace Regions.Mod
             {
                 Good = kv.Value.Good, BusinessUse = kv.Value.BusinessUse, ChainUse = kv.Value.ChainUse, HouseholdBaseUse = kv.Value.HouseholdBaseUse,
                 InitialHouseholdUse = kv.Value.InitialHouseholdUse, HouseholdUse = kv.Value.HouseholdUse, ReferencePrice = kv.Value.ReferencePrice,
-                RetailUse = kv.Value.RetailUse,
+                RetailUse = kv.Value.RetailUse, VisitorSpending = kv.Value.VisitorSpending, SpendingAway = kv.Value.SpendingAway,
             }), StringComparer.Ordinal),
             People = new SortedDictionary<string, GroupState>(People.ToDictionary(kv => kv.Key, kv => new GroupState
             {
@@ -229,6 +267,14 @@ namespace Regions.Mod
             ZonedHomes = People.Count > 0 ? ZonedHomes : (double?)null,
             ZonedLand = People.Count > 0 && settings != null ? Land(settings) : template.ZonedLand?.Copy(),
             Demand = People.Count > 0 ? Demand.Copy() : (ZoneDemand?)null,
+            Visits = People.Count > 0 ? VisitFigures() : null,
+        };
+
+        /// <summary>The city's visiting as reported (step 9e): estimates; the spending is the visit good's.</summary>
+        public VisitFigures VisitFigures() => new VisitFigures
+        {
+            DayTripsOut = Visits.DayTripsOut, OvernightStaysOut = Visits.OvernightStaysOut, VisitorsIn = Visits.VisitorsIn, TouristsIn = Visits.TouristsIn,
+            SpendingIn = Uses.Values.Sum(u => u.VisitorSpending), SpendingAway = Uses.Values.Sum(u => u.SpendingAway),
         };
 
         private ZoneFigures Land(ModelParameters settings)

@@ -95,6 +95,12 @@ namespace Regions.Simulator
         /// <summary>Shops' jobs and city service jobs, all groups.</summary>
         public double? ShopJobs { get; set; }
         public double? ServiceJobs { get; set; }
+        /// <summary>Visiting per day (step 9e), ESTIMATES, the same on every good of a city: residents of the region's other
+        /// cities visiting (day trips and overnight stays), tourists from abroad, and residents away visiting other cities
+        /// (the loaded city's are the game's own Travel trips). Nobody moves.</summary>
+        public double? VisitorsIn { get; set; }
+        public double? TouristsIn { get; set; }
+        public double? VisitorsOut { get; set; }
     }
 
     public sealed class DayRecord
@@ -285,6 +291,9 @@ namespace Regions.Simulator
                         DemandOffice = people ? city.Demand.Office : (double?)null,
                         ShopJobs = people ? city.People.Values.Sum(g => g.ShopJobs) : (double?)null,
                         ServiceJobs = people ? city.People.Values.Sum(g => g.ServiceJobs) : (double?)null,
+                        VisitorsIn = people ? city.Visits.VisitorsIn : (double?)null,
+                        TouristsIn = people ? city.Visits.TouristsIn : (double?)null,
+                        VisitorsOut = people ? city.Visits.DayTripsOut + city.Visits.OvernightStaysOut : (double?)null,
                     });
                 }
             return record;

@@ -88,6 +88,8 @@ namespace Regions.Contracts
         public PriceRule Prices { get; set; } = new PriceRule();
         public EconomyRule Economy { get; set; } = new EconomyRule();
         public PeopleRule People { get; set; } = new PeopleRule();
+        /// <summary>Residents' trips to nearby cities and tourists from abroad (step 9e, simulator only). null = none.</summary>
+        public VisitRule? Visits { get; set; } = new VisitRule();
         public ModEffects Effects { get; set; } = new ModEffects();
         public CatchUpRule CatchUp { get; set; } = new CatchUpRule();
         /// <summary>The game stand-in (simulator only).</summary>

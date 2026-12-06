@@ -233,4 +233,48 @@ namespace Regions.Contracts
         /// <summary>How much room one daily commuter takes on a link, in goods per day (for congestion).</summary>
         public double CommuterLoad { get; set; } = 0.2;
     }
+
+    /// <summary>
+    /// Visiting (step 9e), per period. SIMULATOR ONLY: in the game the mod only reads and estimates visiting, never creates
+    /// it (V-42). Residents take day trips (shopping, leisure) and overnight stays in linked cities nearby, and tourists come
+    /// from abroad. What they spend on the visit good (the shops' services; lodging is part of it) moves from their home
+    /// city's use to the visited city's, so shop sales, shop jobs and commercial demand follow; between the region's cities
+    /// nothing is counted twice and nothing is lost. Visitors are not migrants: nobody moves, and populations never change.
+    ///   - A city's trips: residents x DayTripShare day trips and residents x OvernightShare overnight stays a period, when
+    ///     at least one linked city within TripMaxKm has shops; split over those cities by their pull, attraction / (1 +
+    ///     km / DistanceDecayKm), where a city's attraction is its shops' capacity for the visit good (more shops, more
+    ///     visitors; nearer, more visitors).
+    ///   - Tourists from abroad: TouristRate x the city's attraction, a day; each spends TouristSpending there.
+    ///   - Each visitor on a link takes TripLoad of its room (like commuters), so busy tourist routes make freight dearer.
+    /// The loaded city (the game stand-in) plays the game's own trips and tourists with these rates: its residents travel out
+    /// whatever lies beyond (CS2's Travel leisure trips go to any outside connection) and nobody from the closed cities is
+    /// added to it (CS2 spawns its tourists itself). The mod reads its residents' trips out and credits the closed cities in
+    /// reach with their spending.
+    /// </summary>
+    public sealed class VisitRule
+    {
+        /// <summary>The good visitors and tourists spend on (default the shops' services). Empty, or not in the goods list,
+        /// = no visiting at all.</summary>
+        public string Good { get; set; } = "Services";
+        /// <summary>Share of a city's residents who take a day trip (shopping, leisure) to a linked city each period.</summary>
+        public double DayTripShare { get; set; } = 0.02;
+        /// <summary>Share of a city's residents away on an overnight stay in a linked city each period.</summary>
+        public double OvernightShare { get; set; } = 0.002;
+        /// <summary>Trips go over a direct link no longer than this (the shortest when there are several).</summary>
+        public double TripMaxKm { get; set; } = 100;
+        /// <summary>A destination's pull is its attraction / (1 + km / this): at this distance it draws half as many.</summary>
+        public double DistanceDecayKm { get; set; } = 50;
+        /// <summary>What a day visitor spends on the visit good where they go, in units, taken from their home city's use.</summary>
+        public double DayTripSpending { get; set; } = 0.5;
+        /// <summary>What an overnight visitor spends where they stay (lodging included), in units a night, taken from their
+        /// home city's use.</summary>
+        public double OvernightSpending { get; set; } = 1.5;
+        /// <summary>Tourists from abroad a day, per unit of a city's attraction (its shops' capacity for the visit good a day).
+        /// They add spending but not people.</summary>
+        public double TouristRate { get; set; } = 0.01;
+        /// <summary>What a tourist from abroad spends a day on the visit good (lodging included), in units.</summary>
+        public double TouristSpending { get; set; } = 1.5;
+        /// <summary>How much room one visitor takes on a link, in goods per day (for congestion), as PeopleRule.CommuterLoad.</summary>
+        public double TripLoad { get; set; } = 0.2;
+    }
 }

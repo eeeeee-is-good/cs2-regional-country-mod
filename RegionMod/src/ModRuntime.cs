@@ -15,7 +15,9 @@ namespace Regions.Mod
         string CityId { get; }
 
         /// <summary>The city's figures now: per good output, use, capacity and companies; per people group population,
-        /// employed and jobs; homes; its outside connections (V-06, V-10 to V-13, V-23). Seq and day are left 0 and null.</summary>
+        /// employed and jobs; homes; its outside connections (V-06, V-10 to V-13, V-23); its visiting (step 9e: residents
+        /// away on trips, tourists in; V-42, read only: there is no member to set visitors, the game makes its own). Seq and
+        /// day are left 0 and null.</summary>
         CitySnapshot ReadFigures();
 
         /// <summary>What the game itself charges for imports of a good today, without the mod (it rises with the city's
@@ -56,7 +58,10 @@ namespace Regions.Mod
     /// the region's population is a pool. Whoever moved into the loaded city came from the linked closed cities that
     /// offered migrants (their estimates lose them) or from abroad; whoever left it went to linked cities with free homes
     /// or abroad. The loaded city may only take in what the region has to spare (the immigration limit), and workers
-    /// commute between it and closed cities nearby, adding to the traffic on the link.
+    /// commute between it and closed cities nearby, adding to the traffic on the link. Visiting (step 9e): the closed
+    /// cities' residents visit each other and tourists come from abroad, in the mod's estimates; the loaded city's
+    /// residents' trips out are read from the game and their spending credited to the closed cities they reach; visitors
+    /// add to the traffic on links. The mod never adds visitors to the loaded city, and nobody moves.
     /// </summary>
     public sealed class ModRuntime
     {
@@ -164,7 +169,7 @@ namespace Regions.Mod
             snapshots.AddRange(closed.Where(c => published.ContainsKey(c.CityId))
                 .Select(c => c.ToSnapshot(published[c.CityId], published[c.CityId].Seq, clock.Day, settings)));
 
-            var state = new RegionState(region, snapshots, clock.CommuterLoads);
+            var state = new RegionState(region, snapshots, PeopleTraffic(clock, settings));
             var signals = SignalPlanner.Step(Storage.ReadSignals(), state, _engine);
             CitySignal? Signal(string city, string good) => signals.Signals.FirstOrDefault(s => s.CityId == city && s.ResourceId == good);
 
@@ -188,13 +193,17 @@ namespace Regions.Mod
                 GoodsDynamics.Step(city, settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied,
                                    g => Sellable(_engine, state, city, g));
             var commuters = new SortedDictionary<string, double>(StringComparer.Ordinal);
+            var visitors = new SortedDictionary<string, double>(StringComparer.Ordinal);
             // Office demand counts what the region's cities buy from a city (step 9d): the traffic of the day's prices.
             var traffic = _engine.Traffic(state);
-            PeopleDynamics.Step(closed, region, (c, g) => traffic.SalesOf(c, g), commuters);
+            // Step 9e: the loaded city's residents' trips out, as the game made them (read only, V-42), are credited to the
+            // closed cities they can reach. The mod never adds visitors to the loaded city: its tourists are the game's own.
+            PeopleDynamics.Step(closed, region, (c, g) => traffic.SalesOf(c, g), commuters, visitors, TripsOutOf(live));
 
             CommuteAndOffer(next, game, live, region, byId, commuters);
             next.CommuterLoads = new SortedDictionary<string, double>(
                 commuters.ToDictionary(kv => kv.Key, kv => kv.Value * settings.People.CommuterLoad), StringComparer.Ordinal);
+            next.VisitorTrips = visitors;
             // People the mod moved out today were counted in the region while the city was closed: take them off the
             // baseline, so tomorrow's change holds only the moves the game made.
             next.LoadedPopulation = Populations(live);
@@ -292,6 +301,22 @@ namespace Regions.Mod
             if (p.DaysLeft <= 0 || (p.CompaniesLeft.Count == 0 && p.HouseholdsLeft.Count == 0)) clock.Progress = null;
             return movedOut;
         }
+
+        /// <summary>Traffic on links that is not goods, in goods per day by link id: yesterday's commuters (already in
+        /// goods-per-day equivalents) and visitors (step 9e) x VisitRule.TripLoad.</summary>
+        public static SortedDictionary<string, double> PeopleTraffic(RegionClock clock, ModelParameters settings)
+        {
+            var load = new SortedDictionary<string, double>(clock.CommuterLoads, StringComparer.Ordinal);
+            var perVisitor = Math.Max(0, settings.Visits?.TripLoad ?? 0);
+            foreach (var kv in clock.VisitorTrips)
+                load[kv.Key] = (load.TryGetValue(kv.Key, out var v) ? v : 0) + kv.Value * perVisitor;
+            return load;
+        }
+
+        /// <summary>The loaded city's residents' trips out, from its figures (step 9e, V-42 read only); none when not reported.</summary>
+        private static IReadOnlyList<TripsOut> TripsOutOf(CitySnapshot live) => live.Visits == null
+            ? Array.Empty<TripsOut>()
+            : new[] { new TripsOut { FromCityId = live.CityId, DayTrips = live.Visits.DayTripsOut ?? 0, OvernightStays = live.Visits.OvernightStaysOut ?? 0 } };
 
         private static SortedDictionary<string, double> Populations(CitySnapshot figures) =>
             new SortedDictionary<string, double>(figures.People.ToDictionary(g => g.GroupId, g => g.Population ?? 0), StringComparer.Ordinal);
@@ -447,7 +472,7 @@ namespace Regions.Mod
         {
             Version = figures.Version, CityId = figures.CityId, Seq = seq, GameDays = day,
             Resources = figures.Resources, OutsideConnections = figures.OutsideConnections, People = figures.People, Housing = figures.Housing,
-            ZonedHomes = figures.ZonedHomes, ZonedLand = figures.ZonedLand, Demand = figures.Demand,
+            ZonedHomes = figures.ZonedHomes, ZonedLand = figures.ZonedLand, Demand = figures.Demand, Visits = figures.Visits,
         };
     }
 }

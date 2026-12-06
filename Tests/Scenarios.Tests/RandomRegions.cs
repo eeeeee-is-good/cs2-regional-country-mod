@@ -139,6 +139,8 @@ public static class RandomChainRegions
 /// Step 9d: every city then gets shops (sized to its residents' spending) and city services, and one or two cities get
 /// offices making the office services every factory and household uses a little; built with their own generator after
 /// the rest, so the cities, industries and links above are the same as before.
+/// Step 9e: visiting with random rates (day trips, overnight stays, trip distance, tourists, room per visitor on a link),
+/// from its own generator, so the regions above are the same as before.
 /// </summary>
 public static class RandomStagedChainRegions
 {
@@ -214,7 +216,22 @@ public static class RandomStagedChainRegions
         region.WorldGateway("c0", "oc-road", TransportMode.Road, rng.Next(20, 400));   // at least one port
         if (rng.Next(2) == 0) region.WorldGateway($"c{n - 1}", "oc-road", TransportMode.Road, rng.Next(20, 400));
         AddShopsAndOffices(region, seed, people);
+        AddVisiting(region, seed);
         return region;
+    }
+
+    /// <summary>Step 9e, with its own generator: visiting rates from quiet to busy (up to 5% of residents on a day trip and
+    /// 1% away overnight every day, trips up to 200 km, tourists up to 3% of the shops' capacity, a visitor taking up to a
+    /// whole unit of a link's room).</summary>
+    private static void AddVisiting(RegionScenario region, int seed)
+    {
+        var rng = new Random(seed + 97_000);
+        T Pick<T>(params T[] values) => values[rng.Next(values.Length)];
+        region.Manifest.Parameters.Visits = new VisitRule
+        {
+            DayTripShare = Pick(0.01, 0.02, 0.05), OvernightShare = Pick(0.001, 0.002, 0.01), TripMaxKm = Pick(60.0, 100.0, 200.0),
+            DistanceDecayKm = Pick(25.0, 50.0, 100.0), TouristRate = Pick(0.0, 0.01, 0.03), TripLoad = Pick(0.2, 0.5, 1.0),
+        };
     }
 
     /// <summary>Step 9d, with its own generator: the full default settings (shops, offices, office services used by the

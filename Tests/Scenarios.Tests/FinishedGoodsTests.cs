@@ -125,7 +125,12 @@ public class FinishedGoodsTests
         foreach (var x in first.Cities)
         {
             var y = last.Of(x.CityId, x.ResourceId);
-            Assert.InRange(y.Output, 0.99 * x.Output - 1e-9, 1.01 * x.Output + 1e-9);
+            // Step 9e: the shops' sales move with visiting: tourists from abroad add about 2% to them, and residents' trips
+            // move a little between the cities (Millbrook, between Greenfield and Carford, gains most: 11,250 -> about
+            // 11,640, +3.4%). So they are held to 5%; every other good to 1%.
+            var band = x.ResourceId == RegionDefaults.Services ? 0.05 : 0.01;
+            if (x.ResourceId == RegionDefaults.Services) _out.WriteLine($"{x.CityId} services {x.Output:F0} -> {y.Output:F0}");
+            Assert.InRange(y.Output, (1 - band) * x.Output - 1e-9, (1 + band) * x.Output + 1e-9);
             if (x.BuyApplied is double b) Assert.InRange(y.BuyApplied!.Value, 0.99 * b, 1.01 * b);
             if (x.SellApplied is double s) Assert.InRange(y.SellApplied!.Value, 0.99 * s, 1.01 * s);
         }

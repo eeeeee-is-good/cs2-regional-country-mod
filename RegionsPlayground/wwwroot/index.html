@@ -154,6 +154,9 @@
           <option value="demandCommercial">Commercial demand (estimate)</option>
           <option value="demandIndustrial">Industrial demand (estimate)</option>
           <option value="demandOffice">Office demand (estimate)</option>
+          <option value="visitorsIn">Visitors from the region's cities per day (estimate)</option>
+          <option value="touristsIn">Tourists from abroad per day (estimate)</option>
+          <option value="visitorsOut">Residents away visiting per day (estimate)</option>
         </select></div>
         <div id="simResult" style="margin-top:8px"></div>
       </div>
@@ -267,6 +270,11 @@ function cityEstimateNow(id) {
       source: `day ${play.clock.day}, ${play.clock.loaded === id ? "the stand-in game (loaded city)" : "the mod's estimate (closed city)"}`,
       demand: state.demand, zoned, built, homes: state.housing, zonedHomes: state.zonedHomes,
       shopJobs: people.reduce((t, g) => t + (g.shopJobs || 0), 0), serviceJobs: people.reduce((t, g) => t + (g.serviceJobs || 0), 0),
+      visitorsIn: state.visits?.visitorsIn ?? 0, touristsIn: state.visits?.touristsIn ?? 0,
+      visitorsOut: (state.visits?.dayTripsOut ?? 0) + (state.visits?.overnightStaysOut ?? 0),
+      visitorSpending: Object.values(state.uses || {}).reduce((t, u) => t + (u.visitorSpending || 0), 0),
+      spendingAway: Object.values(state.uses || {}).reduce((t, u) => t + (u.spendingAway || 0), 0),
+      loaded: play.clock.loaded === id,
     };
   }
   const e = analysis?.estimates?.[id];
@@ -292,7 +300,14 @@ function renderCityEstimate() {
       <tr><td>Homes (people)</td><td>${num(e.zonedHomes)}</td><td>${num(e.homes)}</td></tr>
       ${ZONES.map(([z, label]) => `<tr><td>${esc(label)}</td><td>${e.zoned?.[z] == null ? "–" : fmt(e.zoned[z], 1)}</td><td>${fmt(e.built?.[z] ?? 0, 1)}</td></tr>`).join("")}
     </table>
-    <div class="small muted">Built land is companies (edit them under each good). Local jobs: ${num(e.serviceJobs)} in city services (they stay with the homes), ${num(e.shopJobs)} in shops (they follow residents' spending).</div>`;
+    <div class="small muted">Built land is companies (edit them under each good). Local jobs: ${num(e.serviceJobs)} in city services (they stay with the homes), ${num(e.shopJobs)} in shops (they follow residents' spending).</div>
+    <h3 style="margin-top:10px">Visiting per day <span class="forecast-tag">ESTIMATE</span></h3>
+    <table><tr><th></th><th>People</th><th>Spend (shops)</th></tr>
+      <tr><td>Visitors from the region's cities</td><td>${num(e.visitorsIn)}</td><td rowspan="2">${num(e.visitorSpending)}</td></tr>
+      <tr><td>Tourists from abroad</td><td>${num(e.touristsIn)}</td></tr>
+      <tr><td>Residents away visiting</td><td>${num(e.visitorsOut)}</td><td>${num(e.spendingAway)}</td></tr>
+    </table>
+    <div class="small muted">Day trips and overnight stays to linked cities within ${fmt(model.settings.visits?.tripMaxKm ?? 0, 0)} km, nearer and bigger shops drawing more, and tourists from abroad: their spending moves to the shops they visit. Nobody moves: populations do not change. ${e.loaded ? "This is the loaded city: its tourists and its residents' trips out are the game's own; the mod only reads the trips out and credits the closed cities they reach, and never adds visitors here." : ""}</div>`;
 }
 const linkLoad = id => analysis?.links?.[id] || null;
 const worldLoad = id => analysis?.worldConnections?.[id] || null;
@@ -345,9 +360,12 @@ function changed() {
 function migrate(m) {
   if (m.settings) {
     // Settings added since the map was saved get their defaults, so they show up in the settings editor.
-    for (const [k, v] of Object.entries(defaults || {}))
+    for (const [k, v] of Object.entries(defaults || {})) {
+      // A whole block added since (step 9e: visiting) starts with its defaults; switch it off in the settings.
+      if (!(k in m.settings)) { m.settings[k] = JSON.parse(JSON.stringify(v)); continue; }
       if (v && typeof v === "object" && !Array.isArray(v) && m.settings[k] && typeof m.settings[k] === "object")
         for (const [f, d] of Object.entries(v)) if (!(f in m.settings[k])) m.settings[k][f] = d;
+    }
     // Goods saved before step 9c have no stage, per-person use or export price: they keep behaving as before.
     for (const g of m.settings.goods || []) { if (!("stage" in g)) g.stage = null; if (!("householdUsePerPerson" in g)) g.householdUsePerPerson = 0; if (!("exportPrice" in g)) g.exportPrice = null; }
     // Step 9d: goods may be weightless (office services) or local (the shops' services); industries have a zone. Maps saved
@@ -814,9 +832,21 @@ function renderResults() {
   const lt = $("linkTraffic");
   if (lt && selected?.kind === "link") {
     const ld = linkLoad(selected.id);
-    lt.textContent = !ld ? "" : ld.flow > 0
+    const goods = !ld ? "" : ld.flow > 0
       ? `Carries ${fmt(ld.flow, 0)} a day (all goods) of ${fmt(ld.capacity, 0)}: freight ×${fmt(ld.multiplier, 2)}.`
       : "Carries nothing at the moment.";
+    // People on the link (step 9e): during a play run yesterday's commuters and visitors (they take room, so they add to
+    // congestion); before it, the day-0 estimate of visitors (the day-0 prices above leave people out).
+    const tripLoad = model.settings.visits?.tripLoad ?? 0;
+    let people = "";
+    if (play?.clock) {
+      const commuters = play.clock.commuterLoads?.[selected.id] ?? 0, visitors = play.clock.visitorTrips?.[selected.id] ?? 0;
+      if (commuters > 0 || visitors > 0)
+        people = ` Yesterday it also carried ${fmt(visitors, 0)} visitors (estimate) and commuters taking ${fmt(commuters, 0)} of its room; visitors take ${fmt(visitors * tripLoad, 0)}.`;
+    } else if (analysis?.linkVisitors?.[selected.id] > 0) {
+      people = ` About ${fmt(analysis.linkVisitors[selected.id], 0)} visitors a day use it (estimate; during play they take ${fmt(analysis.linkVisitors[selected.id] * tripLoad, 0)} of its room).`;
+    }
+    lt.textContent = goods + people;
   }
 
   // summary
@@ -909,6 +939,7 @@ const BLOCKS = {
   effects: ["Mod effects", "What the mod changes in the loaded city. Switch one off to see the unmodded game for that part. The import price can only be raised above the game's own; the game pays a fixed price for exports, so the region's selling price is only shown."],
   congestion: ["Congestion", "Freight on a link or world connection rises the busier it is: about the same when quiet, 15% dearer at capacity, steeply dearer beyond, up to a ceiling. Capacities are per mode (transport costs) or per link."],
   catchUp: ["Catch-up on load", "When a city loads after being closed, it catches up on what the region simulated: companies leave and households move out (buildings and homes stay empty), industries that grew get raised demand. Capped per load; the rest waits for later loads."],
+  visits: ["Visiting (simulator only)", "Residents take day trips and overnight stays in linked cities nearby, and tourists come from abroad. What they spend on the shops' services moves from home to the visited city; nobody moves. Each visitor takes room on the link, like a commuter. In the game the mod only reads visiting, never creates it: the loaded city's tourists and trips out are the game's own."],
   game: ["Game stand-in (simulator only)", "How unmodded CS2 behaves in the loaded city, for comparison. In the real game, the game does this itself."],
 };
 const FIELD_LABELS = {
@@ -947,11 +978,18 @@ const FIELD_LABELS = {
   maxCompanyShare: "Most of an industry's companies that leave per load", maxHouseholdShare: "Most of a people group that moves out per load",
   spreadDays: "Spread over the first days", demandBoostDays: "Days demand stays raised for an industry that grew",
   commuterLoad: "Room one commuter takes on a link (goods per day)",
+  dayTripShare: "Residents on a day trip to a linked city, per period (share)", overnightShare: "Residents on an overnight stay in a linked city, per period (share)",
+  tripMaxKm: "Longest trip (km, over a direct link)", distanceDecayKm: "A city this far away draws half as many visitors (km)",
+  dayTripSpending: "What a day visitor spends there (units of the visit good)", overnightSpending: "What an overnight visitor spends there, lodging included (units)",
+  touristRate: "Tourists from abroad a day, per unit of the city's shop capacity", touristSpending: "What a tourist spends a day, lodging included (units)",
+  tripLoad: "Room one visitor takes on a link (goods per day)",
   capacityPerDay: "Goods per day before it gets crowded",
   salesHeadroom: "Spare a city that cannot export keeps above its sales", alpha: "Extra freight at capacity (0.15 = 15%)",
   power: "How steeply it rises past capacity", maxMultiplier: "Most freight can grow (times normal)",
 };
-const humanize = k => FIELD_LABELS[k] || k.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
+/** Labels that depend on where a field is (the same key means different things in different blocks). */
+const PATH_LABELS = { "visits.good": "Good visitors spend on (the shops' services; empty = no visiting)" };
+const humanize = (k, path) => PATH_LABELS[path] || FIELD_LABELS[k] || k.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 const openItems = new Set();
 
 function uniqueId(prefix, list) {
@@ -971,6 +1009,8 @@ const TEMPLATES = {
   importTariffs: () => ({ resourceId: good ?? "", adValoremPercent: 10, specificPerUnit: 0 }),
   scarcity: () => ({ premiumSlope: 0.25, maxPremium: 1 }),
   congestion: () => ({ alpha: 0.15, power: 4, maxMultiplier: 4 }),
+  visits: () => JSON.parse(JSON.stringify(defaults?.visits ?? { good: "Services", dayTripShare: 0.02, overnightShare: 0.002, tripMaxKm: 100, distanceDecayKm: 50,
+    dayTripSpending: 0.5, overnightSpending: 1.5, touristRate: 0.01, touristSpending: 1.5, tripLoad: 0.2 })),
 };
 
 function getPath(path) { return path.split(".").reduce((o, k) => o?.[k], model.settings); }
@@ -1013,7 +1053,7 @@ function settingsFields(obj, path) {
   let h = "";
   for (const [k, v] of Object.entries(obj)) {
     const p = `${path}.${k}`;
-    const label = `<span>${esc(humanize(k))}</span>`;
+    const label = `<span>${esc(humanize(k, p))}</span>`;
     if (k === "stage") {
       const stages = [["", "Not set (old split of use)"], ["Raw", "Raw"], ["Part", "Part"], ["Finished", "Finished"], ["Service", "Service"]];
       h += `<label class="set-row">${label}<select data-path="${p}" data-nullable="1">${stages.map(([v2, t]) => `<option value="${v2}" ${(v ?? "") === v2 ? "selected" : ""}>${t}</option>`).join("")}</select><span></span></label>`;
@@ -1028,6 +1068,8 @@ function settingsFields(obj, path) {
       h += `<label class="set-row">${label}<input type="number" step="any" data-path="${p}" value="${v}"><span></span></label>`;
     } else if (k === "mode") {
       h += `<label class="set-row">${label}<select data-path="${p}">${ALL_MODES.map(m => `<option ${m === v ? "selected" : ""}>${m}</option>`).join("")}</select><span></span></label>`;
+    } else if (p === "visits.good") {
+      h += `<label class="set-row">${label}<select data-path="${p}"><option value="" ${v ? "" : "selected"}>(none: no visiting)</option>${model.settings.goods.map(g => `<option value="${esc(g.id)}" ${g.id === v ? "selected" : ""}>${esc(g.name || g.id)}</option>`).join("")}${!v || model.settings.goods.some(g => g.id === v) ? "" : `<option selected value="${esc(v)}">${esc(v)} (unknown)</option>`}</select><span></span></label>`;
     } else if (k === "good" || k === "resourceId") {
       h += `<label class="set-row">${label}<select data-path="${p}">${model.settings.goods.map(g => `<option value="${esc(g.id)}" ${g.id === v ? "selected" : ""}>${esc(g.name || g.id)}</option>`).join("")}${model.settings.goods.some(g => g.id === v) ? "" : `<option selected value="${esc(v)}">${esc(v)} (unknown)</option>`}</select><span></span></label>`;
     } else if (typeof v === "string") {
@@ -1056,6 +1098,7 @@ function renameGood(from, to) {
     if (i.inputsPerUnit && from in i.inputsPerUnit) { i.inputsPerUnit[to] = i.inputsPerUnit[from]; delete i.inputsPerUnit[from]; }
   }
   for (const t of model.settings.importTariffs) if (t.resourceId === from) t.resourceId = to;
+  if (model.settings.visits?.good === from) model.settings.visits.good = to;
   if (good === from) good = to;
 }
 
@@ -1127,11 +1170,12 @@ const METRICS = {
   buy: ["buyApplied", 2], buyTarget: ["buyTarget", 2], sell: ["sellApplied", 2], regionBuy: ["regionBuy", 2], regionSell: ["regionSell", 2], output: ["output", 0], use: ["use", 0],
   capacity: ["capacity", 0], companies: ["companies", 1], population: ["population", 0], homes: ["homes", 0], zonedHomes: ["zonedHomes", 0], unemployment: ["unemployment", 1], commutersIn: ["commutersIn", 0],
   shopJobs: ["shopJobs", 0], serviceJobs: ["serviceJobs", 0],
+  visitorsIn: ["visitorsIn", 0], touristsIn: ["touristsIn", 0], visitorsOut: ["visitorsOut", 0],
   demandResidential: ["demandResidential", 0], demandCommercial: ["demandCommercial", 0], demandIndustrial: ["demandIndustrial", 0], demandOffice: ["demandOffice", 0],
 };
 /** Figures of a whole city (the same on each of its goods): charted for every city, whatever good is shown. */
 const CITY_METRICS = new Set(["population", "homes", "zonedHomes", "unemployment", "commutersIn", "shopJobs", "serviceJobs",
-  "demandResidential", "demandCommercial", "demandIndustrial", "demandOffice"]);
+  "demandResidential", "demandCommercial", "demandIndustrial", "demandOffice", "visitorsIn", "touristsIn", "visitorsOut"]);
 let play = null;              // { world, clock, days, events, modelJson }
 let playErrors = [];
 let playBusy = false;
