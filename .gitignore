@@ -8,6 +8,9 @@ TestResults/
 # CS2 modding toolchain post-processor output
 CS2Integration/Library/
 CS2Integration/Logs/
+# The in-game UI's packages (copied locally from the official UI template's install) and build output
+CS2Integration/UI/node_modules/
+CS2Integration/UI/build/
 
 # Never commit saves or region runtime data (CLAUDE.md "Safety")
 *.cok

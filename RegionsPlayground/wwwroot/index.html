@@ -45,6 +45,9 @@
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
   .danger { border-color: rgba(255,107,107,.5); color: #ffb3b3; }
   .offer { border-top: 1px solid var(--line); padding: 8px 0; }
+  dialog.game { background: #101a24; color: inherit; border: 1px solid var(--line); border-radius: 10px; width: min(720px, 92vw); max-height: 80vh; overflow: auto; }
+  dialog.game::backdrop { background: rgba(0,0,0,.55); }
+  dialog.game table { width: 100%; }
   .offer:first-of-type { border-top: 0; }
   .offer .top { display: flex; justify-content: space-between; gap: 8px; }
   .offer .name { font-weight: 600; }
@@ -94,12 +97,23 @@
   <div class="spacer"></div>
   <label class="sub" title="Which good the map and panels show">Showing <select id="good"></select></label>
   <select id="scenario" title="Load an example region"></select>
+  <button id="gameCities" title="Cities read in the game by the mod, and regions saved for it">Game cities</button>
+  <button id="saveRegion" title="Write this map as a region the mod reads in the game (game cities only)" hidden>Save region to the game</button>
   <button id="tie" title="Replace typed output, use and capacity with figures worked out from each city's people (the map you have now is kept: Previous map)" hidden>Tie everything to population</button>
   <button id="previous" title="Swap back to the map you had before the last example, import or conversion" hidden>Previous map</button>
   <button id="export" title="Download this region as a file">Export</button>
   <button id="import" title="Load a region file">Import</button>
   <input id="importFile" type="file" accept=".json,application/json" hidden>
 </header>
+<dialog class="game" id="gameDialog">
+  <h2 style="margin-top:0">Game cities</h2>
+  <div class="small muted" id="gameFolder"></div>
+  <div id="gameList"></div>
+  <div class="row"><button class="primary" id="gameNew">New region from the ticked cities</button><button id="gameClose">Close</button></div>
+  <h3>Regions saved for the game</h3>
+  <div id="regionList"></div>
+  <div class="small muted" style="margin-top:8px">The mod writes a city's figures each time the city is saved in the game, with its outside connections. A new region replaces the map shown (the one you have now stays under "Previous map"). Link the cities, then "Save region to the game": when you next load one of them, the mod finds it in the region and works out what its neighbours offer. Nothing is changed in the game yet.</div>
+</dialog>
 <div class="layout">
   <div class="mapwrap">
     <svg id="map" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Region map: cities, transport links and prices"></svg>
@@ -375,6 +389,7 @@ let analyzeTimer = 0;
 function changed() {
   renderMap();
   renderTie();
+  renderSaveRegion();
   clearTimeout(analyzeTimer);
   analyzeTimer = setTimeout(analyze, 120);
 }
@@ -757,6 +772,7 @@ function renderEditor() {
     const others = Object.keys(c.goods || {}).filter(g => g !== good);
     el.innerHTML = `<h2>City</h2>
       <label class="field"><span>Name</span><input data-f="name" value="${esc(c.name)}"></label>
+      ${isGameCity(c) ? `<div class="small" style="margin-top:6px">Game city <b>${esc(c.game.saveRef)}</b>: ${c.game.connections.length} outside connections (${esc(c.game.connections.map(x => x.key).join(", ") || "none")}). Its figures are the game's.</div>` : ""}
       <h3 style="margin-top:10px">People</h3>
       <label class="field"><span>Population</span><input type="number" min="0" step="100" data-f="population" value="${c.population ?? ""}" placeholder="default (${num(defaultPopulation())})"></label>
       <label class="field"><span>Homes built (people)</span><input type="number" min="0" step="100" data-f="homes" value="${c.homes ?? ""}" placeholder="default"></label>
@@ -784,6 +800,8 @@ function renderEditor() {
     el.innerHTML = `<h2>Link</h2>
       <h3>${esc(cityName(l.a))} ${l.oneWay ? "→" : "↔"} ${esc(cityName(l.b))}</h3>
       <label class="field"><span>Transport</span><select data-f="mode">${MODES.map(m => `<option ${l.mode === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+      ${isGameCity(city(l.a)) ? `<label class="field"><span>From ${esc(cityName(l.a))}'s</span><select data-f="endpointA">${endpointOptions(city(l.a), l.mode, l.endpointA)}</select></label>` : ""}
+      ${isGameCity(city(l.b)) ? `<label class="field"><span>To ${esc(cityName(l.b))}'s</span><select data-f="endpointB">${endpointOptions(city(l.b), l.mode, l.endpointB)}</select></label>` : ""}
       <label class="field"><span>Distance (km)</span><input type="number" min="0" data-f="distanceKm" value="${l.distanceKm}"></label>
       <label class="check"><input type="checkbox" data-f="autoDistance" ${l.autoDistance ? "checked" : ""}> Follow the map distance</label>
       <label class="field"><span>Capacity per day</span><input type="number" min="0" data-f="capacityPerDay" value="${l.capacityPerDay ?? ""}" placeholder="${esc(l.mode)} default (${fmt(modeCapacity(l.mode), 0)})"></label>
@@ -822,7 +840,8 @@ $("editor").addEventListener("input", e => {
     const warn = $("cityWarn"); if (warn) warn.textContent = cityWarning(c);
   } else {
     const l = link(selected.id);
-    if (f === "mode") l.mode = e.target.value;
+    if (f === "mode") { l.mode = e.target.value; l.endpointA = l.endpointB = null; renderEditor(); }
+    else if (f === "endpointA" || f === "endpointB") l[f] = e.target.value || null;
     else if (f === "capacityPerDay") l.capacityPerDay = numOrNull(e.target.value);
     else if (f === "distanceKm") { l.distanceKm = numOrNull(e.target.value) ?? 0; l.autoDistance = false; const cb = $("editor").querySelector('[data-f="autoDistance"]'); if (cb) cb.checked = false; }
     else if (f === "autoDistance") { l.autoDistance = e.target.checked; if (l.autoDistance) { l.distanceKm = mapKm(city(l.a), city(l.b)); renderEditor(); } }
@@ -1408,8 +1427,9 @@ function renderPrevious() {
   let has = false; try { has = !!localStorage.getItem(PREVIOUS_KEY); } catch { /* storage unavailable */ }
   $("previous").hidden = !has;
 }
-/** Figures typed into the map (older maps, examples): a typed figure stays fixed on day 0 instead of coming from people. */
-const typedFigures = m => (m?.cities || []).some(c => Object.values(c.goods || {}).some(f => f.output != null || f.inputUse != null || f.capacity != null));
+/** Figures typed into the map (older maps, examples): a typed figure stays fixed on day 0 instead of coming from people.
+ *  Game cities' figures are the game's own and are left as they are. */
+const typedFigures = m => (m?.cities || []).some(c => !c.game && Object.values(c.goods || {}).some(f => f.output != null || f.inputUse != null || f.capacity != null));
 function renderTie() { $("tie").hidden = !typedFigures(model); }
 /**
  * The same map with every city's figures tied to its people: typed capacity or output becomes companies (capacity / the
@@ -1468,6 +1488,51 @@ $("importFile").addEventListener("change", async e => {
   try { replaceModel(JSON.parse(await f.text())); } catch (err) { alert("Could not read that file: " + err.message); }
   e.target.value = "";
 });
+
+// ---------- game cities (plan step 12) ----------
+const isGameCity = c => !!c?.game;
+function renderSaveRegion() { $("saveRegion").hidden = !(model?.cities?.length && model.cities.every(isGameCity)); }
+async function openGameDialog() {
+  const [cities, regions] = await Promise.all([api("/api/game/cities"), api("/api/game/regions")]);
+  $("gameFolder").textContent = `Read from ${cities.folder}`;
+  $("gameList").innerHTML = cities.cities.length
+    ? `<table><tr><th></th><th>City</th><th>People</th><th>Goods</th><th>Connections</th><th>Read</th></tr>${cities.cities.map(c => `<tr>
+        <td><input type="checkbox" data-game-city="${esc(c.id)}"></td><td>${esc(c.name)}</td><td>${num(c.population)}</td><td>${c.goods}</td>
+        <td>${c.connections.length ? esc(Object.entries(c.connections.flatMap(x => x.modes).reduce((t, m) => (t[m] = (t[m] || 0) + 1, t), {})).map(([m, n]) => `${n} ${m.toLowerCase()}`).join(", ")) : '<span class="muted">none read (older mod)</span>'}</td>
+        <td class="small">${esc(new Date(c.writtenUtc).toLocaleString())}</td></tr>`).join("")}</table>`
+    : `<p class="muted">No cities read yet. With the mod installed, load a city in the game and save it.</p>`;
+  $("regionList").innerHTML = regions.length
+    ? regions.map(r => `<div class="row" style="align-items:center"><button data-open-region="${esc(r.id)}">Open</button><b>${esc(r.id)}</b><span class="muted small">${esc(r.cities.join(", "))}</span></div>`).join("")
+    : `<p class="muted small">None yet.</p>`;
+  $("gameDialog").showModal();
+}
+$("gameCities").addEventListener("click", () => openGameDialog().catch(e => alert(e.message)));
+$("gameClose").addEventListener("click", () => $("gameDialog").close());
+$("gameNew").addEventListener("click", async () => {
+  const ids = [...document.querySelectorAll("[data-game-city]:checked")].map(x => x.dataset.gameCity);
+  if (!ids.length) { alert("Tick at least one city."); return; }
+  try { const m = await api("/api/game/new-region", ids); $("gameDialog").close(); replaceModel(m); }
+  catch (e) { alert(e.message); }
+});
+$("regionList").addEventListener("click", async e => {
+  const id = e.target.dataset?.openRegion; if (!id) return;
+  try { const m = await api(`/api/game/region/${encodeURIComponent(id)}`); m.gameRegionId = id; $("gameDialog").close(); replaceModel(m); }
+  catch (err) { alert(err.message); }
+});
+$("saveRegion").addEventListener("click", async () => {
+  const id = prompt("Region id (letters, digits, - and _). Saving again with the same id updates it.", model.gameRegionId || "my-region");
+  if (!id) return;
+  const r = await api("/api/game/save-region", { regionId: id, model });
+  if (r.problems.length) { alert("Not saved:\n" + r.problems.join("\n")); return; }
+  model.gameRegionId = id; save();
+  alert(`Saved to ${r.folder}. Load one of its cities in the game: the mod will find it in this region.`);
+});
+/** A game city's connections of one mode, as options for a link's end. */
+function endpointOptions(c, mode, chosen) {
+  const list = (c?.game?.connections || []).filter(x => x.modes.includes(mode));
+  if (!list.length) return `<option value="">(no ${esc(mode.toLowerCase())} connection in the game)</option>`;
+  return list.map((x, i) => `<option value="${esc(x.key)}" ${x.key === chosen || (!chosen && i === 0) ? "selected" : ""}>${esc(x.key)}</option>`).join("");
+}
 
 async function init() {
   renderToolbar();

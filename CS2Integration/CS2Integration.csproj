@@ -13,7 +13,7 @@
     <Configurations>Debug;Release</Configurations>
     <AssemblyName>RegionsCS2Integration</AssemblyName>
     <RootNamespace>Regions.CS2Integration</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Nullable>enable</Nullable>
     <!-- Contracts is netstandard2.0. Resolve it against the game's own netstandard.dll facade and never ship
          facade DLLs next to the mod (V-02). -->
@@ -29,6 +29,7 @@
     <Reference Include="Colossal.Core"><Private>false</Private></Reference>
     <Reference Include="Colossal.Logging"><Private>false</Private></Reference>
     <Reference Include="Colossal.PSI.Common"><Private>false</Private></Reference>
+    <Reference Include="Colossal.UI.Binding"><Private>false</Private></Reference>
     <Reference Include="Newtonsoft.Json"><Private>false</Private></Reference>
     <!-- The game's netstandard 2.1 facade, not the .NET Framework 4.8 targeting pack's 2.0 one (V-02). -->
     <Reference Include="netstandard"><HintPath>$(ManagedPath)\netstandard.dll</HintPath><Private>false</Private></Reference>
@@ -48,7 +49,27 @@
   <!-- Shipped beside the mod: the shared contract DTOs (pure, netstandard2.0). -->
   <ItemGroup>
     <ProjectReference Include="..\Contracts\Contracts.csproj" />
+    <!-- The pricing engine (pure, netstandard2.0, depends only on Contracts): works out the region for the loaded city. -->
+    <ProjectReference Include="..\RegionalEngine\RegionalEngine.csproj" />
   </ItemGroup>
+
+  <!-- Compile-only builds (dotnet build ... -p:RegionsCompileOnly=true): the toolchain's post-processor and DeployWIP are
+       switched off after the toolchain sets NeedBuild, so such a build never touches the game's Mods folder. A plain
+       -p:NeedBuild=false is not enough: on 2026-12-06 it still ran DeployWIP and emptied the deployed mod folder.
+       Only the shared test queue deploys the mod. -->
+  <Target Name="RegionsCompileOnlyGuard" AfterTargets="BuildGetFullPaths" Condition="'$(RegionsCompileOnly)'=='true'">
+    <PropertyGroup>
+      <NeedBuild>false</NeedBuild>
+      <DeployDir>$(OutDir)never-deployed</DeployDir>
+    </PropertyGroup>
+    <Message Text="Regions: compile only, nothing deployed" Importance="high" />
+  </Target>
+
+  <!-- The in-game Region panel (UI/, the official UI template's webpack build). DeployWIP empties the deploy folder, so
+       the UI is built after it, into the same folder. Only when the toolchain deploys (never in a compile-only build). -->
+  <Target Name="BuildUI" AfterTargets="DeployWIP" Condition="'$(NeedBuild)' == 'true' and '$(RegionsCompileOnly)' != 'true'">
+    <Exec Command="npm run build" WorkingDirectory="$(ProjectDir)UI" />
+  </Target>
 
   <ItemGroup>
     <None Include="$(ModPropsFile)" Link="Properties\Mod.props" />

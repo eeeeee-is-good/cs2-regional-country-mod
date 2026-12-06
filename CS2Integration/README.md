@@ -24,14 +24,32 @@ It is **not** part of `Regions.sln`: building it needs the game and the official
 - **Test commands** for the shared harness (`TestHarnessCommands`): `regions-read` logs what was read (`QA ...` lines);
   `regions-write` writes the files as a save does and copies them into the harness's out folder.
 
+## Connecting cities (step 12)
+
+- **Outside connections and prices.** Each reading also has the city's transport outside connections (highway, railway,
+  harbour, airport; utility connections left out), each with a key that stays the same across saves (its mode and its
+  position rounded to 10 m, V-08), and each good's fixed price, weight and flags (V-10). The city's file lists the
+  connections; the region's links name them by key.
+- **Making a region** is done in the sandbox (RegionsPlayground README, "Real cities"): it lists the cities the mod has
+  read, makes a map of the ones you pick, and saves `ModsData/Regions/<region>/region.json` with the cities, the links
+  between their connections and the settings (the game's goods and prices).
+- **In the game,** on each reading the mod looks for a region whose file lists the loaded city's name (`saveRef`). When
+  it finds one, it publishes the city's figures to `<region>/cities/<cityId>.json` after each save (seq + 1), reads
+  the other cities' latest figures, and works out with the real engine what the region means for the city: its
+  neighbours, and for each good it uses, the cheapest source and the world's price. That is written to
+  `<region>/views/<cityId>.json` and shown in the **Region** panel (button at the top left of the game). Information
+  only: nothing is changed in the game.
+- More test commands: `regions-view` logs the panel's figures (`QA region`, `QA neighbour`, `QA goodview` lines) and
+  saves them into the harness's out folder; `regions-panel open|close` opens or closes the panel.
+
 ## Build, deploy, test
 
 Only the shared test queue deploys and runs the mod (global CLAUDE.md). Never build into the Mods folder by hand while
 the queue may be running.
 
 ```powershell
-# Compile only, nothing deployed (the toolchain's post-processor and deploy are skipped):
-dotnet build CS2Integration\CS2Integration.csproj -c Release -p:NeedBuild=false -p:OutDir=$env:TEMP\regions-cs2build\
+# Compile only, nothing deployed (the project guard switches off the post-processor and deploy; -p:NeedBuild=false alone still deploys):
+dotnet build CS2Integration\CS2Integration.csproj -c Release -p:RegionsCompileOnly=true -p:OutDir=$env:TEMP\regions-cs2build\
 # The step 11 test: builds and deploys through the queue, loads a disposable copy of a save, reads, writes, saves, reloads:
 python "$HOME\Documents\CS2 Road Sign Generator\CS2TestHarness\qa\qa.py" run CS2Integration\tests\step11.json
 ```

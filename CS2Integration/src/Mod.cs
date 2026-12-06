@@ -37,7 +37,8 @@ namespace Regions.CS2Integration
 
             updateSystem.UpdateAt<LifecycleProbeSystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateAt<CityReaderSystem>(SystemUpdatePhase.UIUpdate);
-            Log.Info("[V-05] UpdateAt<LifecycleProbeSystem>, UpdateAt<CityReaderSystem> (UIUpdate) registered");
+            updateSystem.UpdateAt<RegionUISystem>(SystemUpdatePhase.UIUpdate);
+            Log.Info("[V-05] UpdateAt<LifecycleProbeSystem>, UpdateAt<CityReaderSystem>, UpdateAt<RegionUISystem> (UIUpdate) registered");
 
             _gameManager = GameManager.instance;
             if (_gameManager != null)

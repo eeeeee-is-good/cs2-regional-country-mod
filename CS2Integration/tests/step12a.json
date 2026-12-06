@@ -1,0 +1,73 @@
+{
+  "name": "Regions step 12a: two game cities write their figures with their outside connections and the game's prices",
+  "projects": [
+    "../CS2Integration.csproj"
+  ],
+  "logs": [
+    "RegionsCS2Integration.log"
+  ],
+  "shot_budget": 0,
+  "timeout_minutes": 45,
+  "commands": [
+    "loadsave Pittman Center 5",
+    "savecopy Regions 12 Pittman",
+    "regions-read",
+    "loadsave Cheltenham",
+    "savecopy Regions 12 Cheltenham",
+    "regions-read"
+  ],
+  "checks": [
+    {
+      "file": "console.txt",
+      "pattern": "\\[V-0[2-4]\\] PASS",
+      "min": 3
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[V-0[2-5]\\] FAIL",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "pattern": "QA city name='[^']*' population=([0-9]+)",
+      "low": 1,
+      "min": 2
+    },
+    {
+      "pattern": "QA city name='[^']*' .* connections=([0-9]+)",
+      "low": 1,
+      "min": 2
+    },
+    {
+      "pattern": "QA city name='[^']*' .* priced=([0-9]+)",
+      "low": 10,
+      "min": 2
+    },
+    {
+      "pattern": "QA connection \\S+ modes=Road",
+      "min": 2
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[write\\] save 'Regions 12 Pittman': seq",
+      "min": 1
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[write\\] save 'Regions 12 Cheltenham': seq",
+      "min": 1
+    },
+    {
+      "file": "console.txt",
+      "pattern": "\\[(read|write|region)\\] .*failed",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "file": "console.txt",
+      "pattern": "Regions\\.CS2Integration.*Exception|Exception.*Regions\\.CS2Integration",
+      "min": 0,
+      "max": 0
+    }
+  ]
+}

@@ -37,6 +37,26 @@ public sealed class PlaygroundCity
     /// not (step 9d). A null zone = its companies x economy.initialSpaceRatio (initialExtractionLandRatio for extractors).
     /// What is built on it is the companies of that zone's industries.</summary>
     public ZoneFigures? Zoned { get; set; }
+    /// <summary>A city read from the game (plan step 12): its name there and its outside connections. null = made up in
+    /// the sandbox. A region can only be saved to the game with game cities.</summary>
+    public PlaygroundGameCity? Game { get; set; }
+}
+
+/// <summary>A real city, as the mod read it in the game.</summary>
+public sealed class PlaygroundGameCity
+{
+    /// <summary>The city's name in the game: the mod finds the loaded city in a region by it (CityEntry.SaveRef).</summary>
+    public string SaveRef { get; set; } = "";
+    /// <summary>Its transport outside connections (V-06, V-08).</summary>
+    public List<GameConnection> Connections { get; set; } = new();
+    /// <summary>The connection its world trade goes through; null = its first road connection.</summary>
+    public string? WorldEndpoint { get; set; }
+}
+
+public sealed class GameConnection
+{
+    public string Key { get; set; } = "";
+    public List<TransportMode> Modes { get; set; } = new();
 }
 
 /// <summary>Per game day. null means unknown, never zero.</summary>
@@ -63,4 +83,8 @@ public sealed class PlaygroundLink
     public bool Broken { get; set; }
     /// <summary>Goods per day before it gets crowded; null = the mode's default.</summary>
     public double? CapacityPerDay { get; set; }
+    /// <summary>Game cities only: which of A's (and B's) outside connections the link leaves from; null = the first of
+    /// the link's mode.</summary>
+    public string? EndpointA { get; set; }
+    public string? EndpointB { get; set; }
 }
