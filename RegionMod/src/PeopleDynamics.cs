@@ -55,13 +55,15 @@ namespace Regions.Mod
             c.CommutersIn = c.CommutersOut = 0;
         }
 
-        /// <summary>People arriving from and leaving for outside the region: arrivals fill open jobs where homes are free;
-        /// high unemployment sends people away.</summary>
-        public static void Abroad(CityModel c, double immigrationRate, double emigrationThreshold, double emigrationRate)
+        /// <summary>People arriving from and leaving for outside the city: arrivals fill open jobs where homes are free (at
+        /// most <paramref name="limit"/> of a group, when given); high unemployment sends people away.</summary>
+        public static void Abroad(CityModel c, double immigrationRate, double emigrationThreshold, double emigrationRate,
+                                  Func<string, double?>? limit = null)
         {
             foreach (var g in c.People.Values)
             {
                 var arrive = Math.Min(immigrationRate * g.Vacancies, c.FreeHousing());
+                if (limit?.Invoke(g.GroupId) is double most) arrive = Math.Min(arrive, Math.Max(0, most));
                 if (arrive > 0)
                 {
                     g.Population += arrive; g.Employed += arrive; g.Vacancies -= arrive; c.InternationalArrivals += arrive;
@@ -121,7 +123,9 @@ namespace Regions.Mod
         /// </summary>
         /// <param name="cities">The cities taking part; cities without people are skipped.</param>
         /// <param name="sellPrice">Applied selling price of (city, good), or null.</param>
-        public static void Step(IReadOnlyList<CityModel> cities, RegionManifest manifest, Func<string, string, double?> sellPrice)
+        /// <param name="commutersByLink">If given, receives the daily commuters on each link.</param>
+        public static void Step(IReadOnlyList<CityModel> cities, RegionManifest manifest, Func<string, string, double?> sellPrice,
+                                IDictionary<string, double>? commutersByLink = null)
         {
             var settings = manifest.Parameters;
             var r = settings.People;
@@ -148,6 +152,7 @@ namespace Regions.Mod
                         if (n <= 0) continue;
                         ga.Unemployed -= n; ga.Employed += n; gb.Vacancies -= n;
                         a.CommutersOut += n; b.CommutersIn += n;
+                        if (commutersByLink != null) commutersByLink[l.LinkId] = (commutersByLink.TryGetValue(l.LinkId, out var c) ? c : 0) + n;
                     }
 
             // 3. Migration toward lower unemployment along any link, capped by free homes at the destination.

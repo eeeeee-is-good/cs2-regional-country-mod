@@ -29,6 +29,12 @@ namespace Regions.Mod
 
         /// <summary>What the city's exports of a good sell for; null = the game's own price (V-36).</summary>
         void SetExportPrice(string good, double? price);
+
+        /// <summary>Most people of a group who may move in today; null = no limit, as in the unmodded game (V-33).</summary>
+        void SetImmigrationLimit(string group, double? peoplePerDay);
+
+        /// <summary>Workers of a group who come in from other cities today, and who go out to work in them (V-24).</summary>
+        void SetCommuters(string group, double inbound, double outbound);
     }
 
     /// <summary>
@@ -37,7 +43,11 @@ namespace Regions.Mod
     /// <see cref="IGameCity"/>, each effect switched by settings.Effects and bounded by MaxPriceChange.
     ///
     /// Each day: price every city (the loaded one from its live figures, the closed ones from the mod's estimates),
-    /// step the applied prices, set the loaded city's import and export prices, and move the closed cities on.
+    /// step the applied prices, set the loaded city's import and export prices, and move the closed cities on. People:
+    /// the region's population is a pool. Whoever moved into the loaded city came from the linked closed cities that
+    /// offered migrants (their estimates lose them) or from abroad; whoever left it went to linked cities with free homes
+    /// or abroad. The loaded city may only take in what the region has to spare (the immigration limit), and workers
+    /// commute between it and closed cities nearby, adding to the traffic on the link.
     /// </summary>
     public sealed class ModRuntime
     {
@@ -78,8 +88,14 @@ namespace Regions.Mod
             var clock = Clock;
             if (clock.Loaded != null) throw new InvalidOperationException($"{clock.Loaded} is loaded; close it first");
             // The mod now sees the real city. (Plan step 7: first catch it up on what happened while it was closed.)
-            Storage.WriteEstimate(Estimate(game.ReadFigures(), Storage.ReadRegion().Parameters));
-            Storage.WriteClock(new RegionClock { Day = clock.Day, Loaded = game.CityId, LoadedSince = clock.Day });
+            var figures = game.ReadFigures();
+            Storage.WriteEstimate(Estimate(figures, Storage.ReadRegion().Parameters));
+            var next = clock.Copy();
+            next.Loaded = game.CityId;
+            next.LoadedSince = clock.Day;
+            next.LoadedPopulation = Populations(figures);
+            next.MigrantOffers.Clear();
+            Storage.WriteClock(next);
         }
 
         /// <summary>
@@ -105,7 +121,7 @@ namespace Regions.Mod
             snapshots.AddRange(closed.Where(c => published.ContainsKey(c.CityId))
                 .Select(c => c.ToSnapshot(published[c.CityId], published[c.CityId].Seq, clock.Day)));
 
-            var signals = SignalPlanner.Step(Storage.ReadSignals(), new RegionState(region, snapshots), _engine);
+            var signals = SignalPlanner.Step(Storage.ReadSignals(), new RegionState(region, snapshots, clock.CommuterLoads), _engine);
             CitySignal? Signal(string city, string good) => signals.Signals.FirstOrDefault(s => s.CityId == city && s.ResourceId == good);
 
             // The loaded city: its import and export prices follow the region, within bounds, if switched on.
@@ -118,14 +134,25 @@ namespace Regions.Mod
                     ? Bound(sell, game.DefaultExportPrice(good.Id), settings.Effects.MaxPriceChange) : (double?)null);
             }
 
+            var next = clock.Copy();
+            var byId = closed.ToDictionary(c => c.CityId, StringComparer.Ordinal);
+            SettleMoves(next, live, region, byId);
+
             // The closed cities move on in the mod's estimates.
             foreach (var city in closed)
                 GoodsDynamics.Step(city, settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied);
-            PeopleDynamics.Step(closed, region, (c, g) => Signal(c, g)?.Sell.Applied);
+            var commuters = new SortedDictionary<string, double>(StringComparer.Ordinal);
+            PeopleDynamics.Step(closed, region, (c, g) => Signal(c, g)?.Sell.Applied, commuters);
+
+            CommuteAndOffer(next, game, live, region, byId, commuters);
+            next.CommuterLoads = new SortedDictionary<string, double>(
+                commuters.ToDictionary(kv => kv.Key, kv => kv.Value * settings.People.CommuterLoad), StringComparer.Ordinal);
+            next.LoadedPopulation = Populations(live);
+            next.Day = clock.Day + 1;
 
             Storage.WriteSignals(signals);
             foreach (var city in closed) Storage.WriteEstimate(city);
-            Storage.WriteClock(new RegionClock { Day = clock.Day + 1, Loaded = clock.Loaded, LoadedSince = clock.LoadedSince });
+            Storage.WriteClock(next);
             return signals;
         }
 
@@ -149,8 +176,127 @@ namespace Regions.Mod
                 var published = Storage.ReadCities().Single(s => s.CityId == game.CityId);
                 Storage.WriteEstimate(Estimate(published, Storage.ReadRegion().Parameters));
             }
-            Storage.WriteClock(new RegionClock { Day = clock.Day });
+            var next = clock.Copy();
+            next.Loaded = null;
+            next.LoadedPopulation.Clear();
+            next.MigrantOffers.Clear();
+            Storage.WriteClock(next);
         }
+
+        private static SortedDictionary<string, double> Populations(CitySnapshot figures) =>
+            new SortedDictionary<string, double>(figures.People.ToDictionary(g => g.GroupId, g => g.Population ?? 0), StringComparer.Ordinal);
+
+        /// <summary>
+        /// Who moved into or out of the loaded city since yesterday, settled against the region: arrivals are taken from the
+        /// closed cities that offered migrants (in proportion to their offers), the rest came from abroad; departures go to
+        /// linked closed cities with free homes, the rest leave the region.
+        /// </summary>
+        private static void SettleMoves(RegionClock clock, CitySnapshot live, RegionManifest region, IReadOnlyDictionary<string, CityModel> closed)
+        {
+            if (clock.LoadedPopulation.Count == 0 || clock.Loaded == null) return;
+            var linked = LinkedClosed(region, clock.Loaded, closed);
+            foreach (var g in live.People)
+            {
+                if (!clock.LoadedPopulation.TryGetValue(g.GroupId, out var yesterday)) continue;
+                var change = (g.Population ?? 0) - yesterday;
+                if (change > 1e-9)
+                {
+                    var offers = clock.MigrantOffers.Where(o => o.Key.EndsWith("/" + g.GroupId, StringComparison.Ordinal) && o.Value > 0)
+                        .Select(o => (City: o.Key.Substring(0, o.Key.Length - g.GroupId.Length - 1), Offer: o.Value))
+                        .Where(o => closed.ContainsKey(o.City)).ToList();
+                    var offered = offers.Sum(o => o.Offer);
+                    var taken = Math.Min(change, offered);
+                    foreach (var (city, offer) in offers)
+                    {
+                        if (!closed[city].People.TryGetValue(g.GroupId, out var group)) continue;
+                        var n = Math.Min(group.Population, taken * offer / offered);
+                        group.Population -= n;
+                        group.Unemployed = Math.Max(0, group.Unemployed - n);
+                        closed[city].InternalDepartures += n;
+                    }
+                    clock.PeopleFromAbroad += change - taken;
+                }
+                else if (change < -1e-9)
+                {
+                    var leaving = -change;
+                    foreach (var city in linked)
+                    {
+                        if (leaving <= 0) break;
+                        if (!city.People.TryGetValue(g.GroupId, out var group)) continue;
+                        var n = Math.Min(leaving, city.FreeHousing());
+                        if (n <= 0) continue;
+                        group.Population += n;
+                        group.Unemployed += n;
+                        city.InternalArrivals += n;
+                        leaving -= n;
+                    }
+                    clock.PeopleToAbroad += leaving;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Commuting between the loaded city and closed cities within commuting distance, and the migrants each linked
+        /// closed city offers the loaded one for tomorrow. Sets the loaded city's commuters and immigration limit.
+        /// </summary>
+        private static void CommuteAndOffer(RegionClock clock, IGameCity game, CitySnapshot live, RegionManifest region,
+                                            IReadOnlyDictionary<string, CityModel> closed, IDictionary<string, double> commuters)
+        {
+            var settings = region.Parameters;
+            var r = settings.People;
+            var links = region.Links.Where(l => !l.Broken
+                    && ((l.A.CityId == game.CityId && closed.ContainsKey(l.B.CityId)) || (l.B.CityId == game.CityId && closed.ContainsKey(l.A.CityId))))
+                .OrderBy(l => l.LinkId, StringComparer.Ordinal).ToList();
+            clock.MigrantOffers.Clear();
+
+            foreach (var g in live.People)
+            {
+                var population = g.Population ?? 0;
+                var employed = g.Employed ?? 0;
+                var vacancies = Math.Max(0, (g.Jobs ?? 0) - employed);
+                var unemployed = Math.Max(0, population - employed);
+                double inbound = 0, outbound = 0;
+
+                // Commuting: unemployed workers fill open jobs across a short link, both ways. Daily, not a move.
+                if (settings.Effects.Commuters)
+                    foreach (var l in links.Where(l => l.DistanceKm <= r.CommuteMaxKm))
+                    {
+                        var other = closed[l.A.CityId == game.CityId ? l.B.CityId : l.A.CityId];
+                        if (!other.People.TryGetValue(g.GroupId, out var og)) continue;
+                        var i = Math.Min(og.Unemployed, vacancies - inbound);
+                        var o = Math.Min(unemployed - outbound, og.Vacancies);
+                        if (i > 0) { og.Unemployed -= i; og.Employed += i; other.CommutersOut += i; inbound += i; }
+                        if (o > 0) { og.Vacancies -= o; other.CommutersIn += o; outbound += o; }
+                        if (i > 0 || o > 0) commuters[l.LinkId] = (commuters.TryGetValue(l.LinkId, out var c) ? c : 0) + Math.Max(0, i) + Math.Max(0, o);
+                    }
+                game.SetCommuters(g.GroupId, inbound, outbound);
+
+                // Migrants on offer: people in a linked closed city with higher unemployment than the loaded city's.
+                var loadedRate = population > 0 ? Math.Max(0, unemployed - outbound) / population : 0;
+                double offered = 0;
+                foreach (var l in links)
+                {
+                    var other = closed[l.A.CityId == game.CityId ? l.B.CityId : l.A.CityId];
+                    if (!other.People.TryGetValue(g.GroupId, out var og) || og.Population <= 0) continue;
+                    var rate = og.Unemployed / og.Population;
+                    if (rate <= loadedRate) continue;
+                    var key = other.CityId + "/" + g.GroupId;
+                    var already = clock.MigrantOffers.TryGetValue(key, out var a) ? a : 0;
+                    var n = Math.Min(Math.Min(r.MigrationRate * (rate - loadedRate) * og.Population, r.MaxMigrationShare * og.Population), og.Unemployed) - already;
+                    if (n <= 0) continue;
+                    clock.MigrantOffers[key] = already + n;
+                    offered += n;
+                }
+                var fromAbroad = r.ImmigrationRate * Math.Max(0, vacancies - inbound);
+                game.SetImmigrationLimit(g.GroupId, settings.Effects.ImmigrationLimit ? offered + fromAbroad : (double?)null);
+            }
+        }
+
+        private static List<CityModel> LinkedClosed(RegionManifest region, string loaded, IReadOnlyDictionary<string, CityModel> closed) =>
+            region.Links.Where(l => !l.Broken && (l.A.CityId == loaded || l.B.CityId == loaded))
+                .OrderBy(l => l.LinkId, StringComparer.Ordinal)
+                .Select(l => l.A.CityId == loaded ? l.B.CityId : l.A.CityId)
+                .Distinct().Where(closed.ContainsKey).Select(id => closed[id]).ToList();
 
         /// <summary>A price kept within MaxPriceChange of the game's own price.</summary>
         public static double Bound(double price, double gamePrice, double maxChange) =>

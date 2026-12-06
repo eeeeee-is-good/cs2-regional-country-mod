@@ -10,8 +10,9 @@ economic model plans are in [archive/](archive/).
 | 3. Time and play sessions | **Done** 2026-12-05. `PlaySession`: region clock, one loaded city, play days, save, switch, close, changes; closed cities move on as the mod's estimates; runs on the region folder or in memory. Sandbox: Play panel. |
 | 4. Game stand-in and mod split | **Done** 2026-12-05. `RegionMod` project (the mod: city model, storage, `ModRuntime`), reaching the game only through `IGameCity`. `GameCity` stand-in plays the loaded city like unmodded CS2. Effects (import and export prices) switch on and off in the settings, bounded by `maxPriceChange`. |
 | 5. Congestion | **Done** 2026-12-05. Capacities per mode, link and world connection; freight rises with use up to a ceiling; flows and prices solved together (all goods); buying from several sources; congestion shown as its own price part. Sandbox: busy links in red, capacities editable. |
-| 6. People | Next |
-| 7-13 | Not started |
+| 6. People | **Done** 2026-12-05. Regional population pool: the loaded city's newcomers are taken from linked closed cities (or a trickle from abroad), leavers go to linked cities with homes; immigration limit (V-33) and commuters (V-24) as switchable effects; commuter traffic adds to congestion; abroad ledger. |
+| 7. Closed cities and catch-up | Next |
+| 8-13 | Not started |
 
 ## Why
 

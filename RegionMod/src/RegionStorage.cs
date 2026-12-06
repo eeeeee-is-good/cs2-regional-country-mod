@@ -6,7 +6,11 @@ using Regions.Engine;
 
 namespace Regions.Mod
 {
-    /// <summary>The region's clock: how many in-game days have been played in any city, and which city is loaded.</summary>
+    /// <summary>
+    /// The region's clock (how many in-game days have been played, which city is loaded) and the mod's day-to-day
+    /// bookkeeping of people: the loaded city's population yesterday, the migrants the closed cities offered it, the
+    /// commuter traffic on each link, and how many people the region has gained from and lost to abroad.
+    /// </summary>
     public sealed class RegionClock
     {
         public int Day { get; set; }
@@ -14,6 +18,23 @@ namespace Regions.Mod
         public string? Loaded { get; set; }
         /// <summary>The day the loaded city was loaded.</summary>
         public int LoadedSince { get; set; }
+        /// <summary>The loaded city's population yesterday, by group (to see who arrived and who left).</summary>
+        public SortedDictionary<string, double> LoadedPopulation { get; set; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        /// <summary>Migrants offered to the loaded city yesterday, by "cityId/group".</summary>
+        public SortedDictionary<string, double> MigrantOffers { get; set; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        /// <summary>Commuter traffic yesterday, in goods-per-day equivalents by link id.</summary>
+        public SortedDictionary<string, double> CommuterLoads { get; set; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        /// <summary>People who came into the region from abroad, and who left it, since day 0.</summary>
+        public double PeopleFromAbroad { get; set; }
+        public double PeopleToAbroad { get; set; }
+
+        public RegionClock Copy() => new RegionClock
+        {
+            Day = Day, Loaded = Loaded, LoadedSince = LoadedSince, PeopleFromAbroad = PeopleFromAbroad, PeopleToAbroad = PeopleToAbroad,
+            LoadedPopulation = new SortedDictionary<string, double>(LoadedPopulation, StringComparer.Ordinal),
+            MigrantOffers = new SortedDictionary<string, double>(MigrantOffers, StringComparer.Ordinal),
+            CommuterLoads = new SortedDictionary<string, double>(CommuterLoads, StringComparer.Ordinal),
+        };
     }
 
     /// <summary>
