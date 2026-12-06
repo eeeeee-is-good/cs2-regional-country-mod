@@ -181,10 +181,10 @@ public static class Playground
                 response.World = request.World;
                 switch (request.Action)
                 {
-                    case "load": session.Load(request.City ?? ""); break;
+                    case "load": response.CatchUp = session.Load(request.City ?? "")?.Describe(session.Settings) ?? new(); break;
                     case "save": session.Save(); break;
                     case "close": session.Close(save: true); break;
-                    case "switch": session.Switch(request.City ?? ""); break;
+                    case "switch": response.CatchUp = session.Switch(request.City ?? "")?.Describe(session.Settings) ?? new(); break;
                     case "change":
                         if (request.Change == null) throw new ArgumentException("no change given");
                         foreach (var pct in new[] { request.Change.WorldPricePercent, request.Change.CapacityPercent, request.Change.UsePercent })
@@ -199,6 +199,8 @@ public static class Playground
                 }
             }
             response.Clock = session.Clock;
+            foreach (var c in session.Storage.ReadRegion().Cities.Where(c => c.CityId != session.Clock.Loaded))
+                response.Previews[c.CityId] = session.Preview(c.CityId)?.Describe(session.Settings) ?? new();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { response.Errors.Add(ex.Message); }
         catch (RegionStateException ex) { response.Errors.AddRange(ex.Problems); }
@@ -339,4 +341,8 @@ public sealed class PlayResponse
     public RegionClock? Clock { get; set; }
     /// <summary>The days just played (play only).</summary>
     public List<DayRecord> Days { get; set; } = new();
+    /// <summary>What the city just loaded catches up on, in words (load and switch).</summary>
+    public List<string> CatchUp { get; set; } = new();
+    /// <summary>What each closed city would catch up on if it were loaded now, in words.</summary>
+    public Dictionary<string, List<string>> Previews { get; set; } = new();
 }

@@ -115,6 +115,7 @@
       <div class="row" style="margin-top:0"><button id="playStart">Start from this map</button></div>
       <div id="playControls" style="display:none">
         <label class="field"><span>City</span><select id="playCity"></select></label>
+        <div class="small muted" id="playPreview"></div>
         <div class="row"><button id="playLoad" class="primary">Load</button><button id="playSwitch">Save and switch</button><button id="playSave">Save</button><button id="playClose">Save and close</button></div>
         <div class="row"><input type="number" id="playDays" min="1" max="500" value="30" style="width:80px" aria-label="Days to play"><button class="primary" id="playRun">Play days</button></div>
         <details class="shock">
@@ -770,6 +771,7 @@ const BLOCKS = {
   people: ["People", "Jobs, homes, commuting and migration between the region's cities, each period."],
   effects: ["Mod effects", "What the mod changes in the loaded city. Switch one off to see the unmodded game for that part. Each needs a game hook that is not verified yet."],
   congestion: ["Congestion", "Freight on a link or world connection rises the busier it is: about the same when quiet, 15% dearer at capacity, steeply dearer beyond, up to a ceiling. Capacities are per mode (transport costs) or per link."],
+  catchUp: ["Catch-up on load", "When a city loads after being closed, it catches up on what the region simulated: companies leave and households move out (buildings and homes stay empty), industries that grew get raised demand. Capped per load; the rest waits for later loads."],
   game: ["Game stand-in (simulator only)", "How unmodded CS2 behaves in the loaded city, for comparison. In the real game, the game does this itself."],
 };
 const FIELD_LABELS = {
@@ -793,6 +795,9 @@ const FIELD_LABELS = {
   importPrices: "Imports cost what the region says", exportPrices: "Exports fetch what the region says",
   maxPriceChange: "Most the mod moves a price (share of the game's own)",
   immigrationLimit: "The loaded city only takes in people the region can spare", commuters: "Workers commute to and from the loaded city",
+  catchUp: "A city catches up on its time closed when it loads",
+  maxCompanyShare: "Most of an industry's companies that leave per load", maxHouseholdShare: "Most of a people group that moves out per load",
+  spreadDays: "Spread over the first days", demandBoostDays: "Days demand stays raised for an industry that grew",
   commuterLoad: "Room one commuter takes on a link (goods per day)",
   capacityPerDay: "Goods per day before it gets crowded", alpha: "Extra freight at capacity (0.15 = 15%)",
   power: "How steeply it rises past capacity", maxMultiplier: "Most freight can grow (times normal)",
@@ -992,6 +997,7 @@ async function playAct(action, extra = {}) {
       const before = play?.clock;
       if (action === "start") play = { world: r.world, clock: r.clock, days: [], events: [{ day: 0, text: "Region started" }], modelJson: JSON.stringify(model) };
       else { play.world = r.world; play.clock = r.clock; play.days.push(...(r.days || [])); }
+      play.previews = r.previews || {};
       const day = r.clock.day;
       const text = {
         load: () => `Loaded ${playCityName(extra.city)}`,
@@ -1000,7 +1006,7 @@ async function playAct(action, extra = {}) {
         close: () => `Saved and closed ${playCityName(before?.loaded)}`,
         change: () => `Change: ${describeChange(extra.change)}`,
       }[action];
-      if (text) play.events.push({ day, text: text() });
+      if (text) play.events.push({ day, text: text() + ((action === "load" || action === "switch") && r.catchUp?.length ? ` · catch-up: ${r.catchUp.join("; ")}` : "") });
     }
   } catch (e) { playErrors = [String(e.message || e)]; }
   finally { playBusy = false; }
@@ -1026,6 +1032,14 @@ $("playChange").addEventListener("click", () => playAct("change", { change: {
   capacityPercent: Number($("shockCapacity").value) || 0, usePercent: Number($("shockUse").value) || 0,
 } }));
 $("simMetric").addEventListener("change", renderPlayChart);
+$("playCity").addEventListener("change", renderPlayPreview);
+
+function renderPlayPreview() {
+  const lines = play?.previews?.[$("playCity").value] || [];
+  $("playPreview").textContent = !play ? "" : lines.length
+    ? `If loaded now, it catches up on its time closed: ${lines.join("; ")}.`
+    : "If loaded now, it has nothing to catch up on.";
+}
 
 function renderTimeControls() { renderPlay(); }   // called after every analysis
 
@@ -1050,6 +1064,7 @@ function renderPlay() {
     $("shockCity").innerHTML = `<option value="">(none)</option>` + playCities().map(c => `<option value="${esc(c.cityId)}">${esc(c.displayName || c.cityId)}${c.cityId === loaded ? " (loaded)" : ""}</option>`).join("");
     $("shockCity").value = shock;
   }
+  renderPlayPreview();
   for (const id of ["playLoad", "playClose", "playSave", "playSwitch", "playRun", "playChange"]) $(id).disabled = playBusy;
   $("playLoad").style.display = loaded ? "none" : "";
   for (const id of ["playSwitch", "playSave", "playClose", "playRun"]) $(id).style.display = loaded ? "" : "none";

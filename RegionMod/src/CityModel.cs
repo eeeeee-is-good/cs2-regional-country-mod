@@ -5,6 +5,12 @@ using Regions.Contracts;
 
 namespace Regions.Mod
 {
+    public sealed class RaisedDemand
+    {
+        public double TargetCompanies { get; set; }
+        public int DaysLeft { get; set; }
+    }
+
     /// <summary>One group of people in one city (settings: PeopleGroups).</summary>
     public sealed class GroupState
     {
@@ -44,6 +50,9 @@ namespace Regions.Mod
         public double InternationalDepartures { get; set; }
         /// <summary>Spending power at the start; household use is scaled by current / initial.</summary>
         public double InitialSpending { get; set; }
+        /// <summary>Raised demand for an industry (by id): companies it should grow to, and days left. Set by the mod in
+        /// the loaded city (V-21); the game opens companies toward it where there is room and staff.</summary>
+        public SortedDictionary<string, RaisedDemand> RaisedDemand { get; set; } = new SortedDictionary<string, RaisedDemand>(StringComparer.Ordinal);
 
         public IEnumerable<string> Goods() => Industries.Values.Select(i => i.Good).Concat(Uses.Keys).Distinct().OrderBy(g => g, StringComparer.Ordinal);
         public double Output(string good) => Industries.Values.Where(i => i.Good == good).Sum(i => i.Output);
@@ -121,6 +130,8 @@ namespace Regions.Mod
             CityId = CityId, Housing = Housing, CommutersOut = CommutersOut, CommutersIn = CommutersIn,
             InternalArrivals = InternalArrivals, InternalDepartures = InternalDepartures,
             InternationalArrivals = InternationalArrivals, InternationalDepartures = InternationalDepartures, InitialSpending = InitialSpending,
+            RaisedDemand = new SortedDictionary<string, RaisedDemand>(RaisedDemand.ToDictionary(kv => kv.Key,
+                kv => new RaisedDemand { TargetCompanies = kv.Value.TargetCompanies, DaysLeft = kv.Value.DaysLeft }), StringComparer.Ordinal),
             Industries = new SortedDictionary<string, IndustryState>(Industries.ToDictionary(kv => kv.Key, kv => new IndustryState
             {
                 IndustryId = kv.Value.IndustryId, Good = kv.Value.Good, Companies = kv.Value.Companies, CapacityPerCompany = kv.Value.CapacityPerCompany,

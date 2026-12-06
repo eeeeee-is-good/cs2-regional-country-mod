@@ -71,7 +71,7 @@ namespace Regions.Simulator
     /// Each played day: the mod prices every city, sets the loaded city's effects and moves the closed cities on; then the
     /// game simulates the day. Saving writes the game's save and lets the mod publish the city's figures; switching saves,
     /// closes and loads another city. Deterministic: no randomness, fixed order.
-    /// NOT YET (plan step 7): a city loads from its own save without catching up on what happened while it was closed.
+    /// When a city loads, it catches up on what happened while it was closed (ModRuntime.OnCityLoaded, settings: catchUp).
     /// </summary>
     public sealed class PlaySession
     {
@@ -106,13 +106,20 @@ namespace Regions.Simulator
         /// <summary>The loaded city in the game; null when none is loaded.</summary>
         public GameCity? Loaded => Game.Running == null ? null : new GameCity(Game.Running, Game.Identities[Game.Running.CityId], () => Settings);
 
-        /// <summary>Opens a city's save in the game. Only one city can be loaded at a time.</summary>
-        public void Load(string cityId)
+        /// <summary>Opens a city's save in the game. Only one city can be loaded at a time. Returns what it catches up on.</summary>
+        public CatchUpPlan? Load(string cityId)
         {
             if (Clock.Loaded != null) throw new InvalidOperationException($"{Clock.Loaded} is loaded; close or switch first");
             if (!Game.Saves.TryGetValue(cityId, out var save)) throw new ArgumentException($"no save for city '{cityId}'");
             Game.Running = save.City.Clone();
-            Mod.OnCityLoaded(Loaded!);
+            return Mod.OnCityLoaded(Loaded!);
+        }
+
+        /// <summary>What a closed city would catch up on if it were loaded now. Changes nothing.</summary>
+        public CatchUpPlan? Preview(string cityId)
+        {
+            if (Clock.Loaded == cityId || !Game.Saves.TryGetValue(cityId, out var save)) return null;
+            return Mod.PreviewCatchUp(cityId, new GameCity(save.City.Clone(), Game.Identities[cityId], () => Settings).ReadFigures());
         }
 
         /// <summary>Plays the loaded city for some days. Returns one record per day.</summary>
@@ -149,11 +156,11 @@ namespace Regions.Simulator
             Game.Running = null;
         }
 
-        /// <summary>Saves and closes the loaded city, then loads another.</summary>
-        public void Switch(string cityId)
+        /// <summary>Saves and closes the loaded city, then loads another. Returns what it catches up on.</summary>
+        public CatchUpPlan? Switch(string cityId)
         {
             Close(save: true);
-            Load(cityId);
+            return Load(cityId);
         }
 
         /// <summary>

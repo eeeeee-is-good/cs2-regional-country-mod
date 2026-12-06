@@ -35,6 +35,16 @@ namespace Regions.Mod
 
         /// <summary>Workers of a group who come in from other cities today, and who go out to work in them (V-24).</summary>
         void SetCommuters(string group, double inbound, double outbound);
+
+        /// <summary>Makes whole companies of an industry leave; their buildings stay standing, empty (V-34).</summary>
+        void RemoveCompanies(string industryId, int count);
+
+        /// <summary>Makes people of a group move out; their homes stay standing, empty (V-35).</summary>
+        void MoveOutHouseholds(string group, double people);
+
+        /// <summary>Raises the real demand for an industry for some days, so the game grows it toward a number of
+        /// companies, where there is room and staff (V-21).</summary>
+        void RaiseDemand(string industryId, double targetCompanies, int days);
     }
 
     /// <summary>
@@ -82,20 +92,54 @@ namespace Regions.Mod
             return city;
         }
 
-        /// <summary>A city has been loaded in the game.</summary>
-        public void OnCityLoaded(IGameCity game)
+        /// <summary>What would happen if this city loaded now with these figures (its save): nothing is changed.</summary>
+        public CatchUpPlan? PreviewCatchUp(string cityId, CitySnapshot figures)
+        {
+            var settings = Storage.ReadRegion().Parameters;
+            var estimate = Storage.ReadEstimate(cityId);
+            if (!settings.Effects.CatchUp || estimate == null) return null;
+            Clock.Outstanding.TryGetValue(cityId, out var outstanding);
+            return CatchUp.Plan(cityId, CatchUp.Gap(estimate, figures, settings, outstanding), figures, settings);
+        }
+
+        /// <summary>
+        /// A city has been loaded in the game. It catches up on what happened while it was closed (within the caps): the
+        /// plan is started now and carried out over the first days. Returns the plan, or null when catch-up is off.
+        /// </summary>
+        public CatchUpPlan? OnCityLoaded(IGameCity game)
         {
             var clock = Clock;
             if (clock.Loaded != null) throw new InvalidOperationException($"{clock.Loaded} is loaded; close it first");
-            // The mod now sees the real city. (Plan step 7: first catch it up on what happened while it was closed.)
+            var settings = Storage.ReadRegion().Parameters;
             var figures = game.ReadFigures();
-            Storage.WriteEstimate(Estimate(figures, Storage.ReadRegion().Parameters));
             var next = clock.Copy();
             next.Loaded = game.CityId;
             next.LoadedSince = clock.Day;
             next.LoadedPopulation = Populations(figures);
             next.MigrantOffers.Clear();
+            next.OwedIn.Clear();
+            next.Progress = null;
+
+            var plan = PreviewCatchUp(game.CityId, figures);
+            next.Outstanding.Remove(game.CityId);
+            if (plan != null)
+            {
+                if (!plan.Remaining.IsEmpty()) next.Outstanding[game.CityId] = plan.Remaining;
+                foreach (var kv in plan.DemandTargets) game.RaiseDemand(kv.Key, kv.Value, settings.CatchUp.DemandBoostDays);
+                foreach (var kv in plan.NewcomersOwed) next.OwedIn[kv.Key] = kv.Value;
+                if (plan.CompaniesLeave.Count > 0 || plan.HouseholdsLeave.Count > 0)
+                    next.Progress = new CatchUpProgress
+                    {
+                        CityId = game.CityId, DaysLeft = Math.Max(1, settings.CatchUp.SpreadDays),
+                        CompaniesLeft = new SortedDictionary<string, int>(plan.CompaniesLeave, StringComparer.Ordinal),
+                        HouseholdsLeft = new SortedDictionary<string, double>(plan.HouseholdsLeave, StringComparer.Ordinal),
+                    };
+            }
+
+            // From now on the mod sees the real city.
+            Storage.WriteEstimate(Estimate(figures, settings));
             Storage.WriteClock(next);
+            return plan;
         }
 
         /// <summary>
@@ -137,6 +181,7 @@ namespace Regions.Mod
             var next = clock.Copy();
             var byId = closed.ToDictionary(c => c.CityId, StringComparer.Ordinal);
             SettleMoves(next, live, region, byId);
+            var movedOut = CarryOutCatchUp(next, game);
 
             // The closed cities move on in the mod's estimates.
             foreach (var city in closed)
@@ -147,7 +192,11 @@ namespace Regions.Mod
             CommuteAndOffer(next, game, live, region, byId, commuters);
             next.CommuterLoads = new SortedDictionary<string, double>(
                 commuters.ToDictionary(kv => kv.Key, kv => kv.Value * settings.People.CommuterLoad), StringComparer.Ordinal);
+            // People the mod moved out today were counted in the region while the city was closed: take them off the
+            // baseline, so tomorrow's change holds only the moves the game made.
             next.LoadedPopulation = Populations(live);
+            foreach (var kv in movedOut)
+                if (next.LoadedPopulation.ContainsKey(kv.Key)) next.LoadedPopulation[kv.Key] -= kv.Value;
             next.Day = clock.Day + 1;
 
             Storage.WriteSignals(signals);
@@ -160,14 +209,25 @@ namespace Regions.Mod
         public void OnCitySaved(IGameCity game)
         {
             var clock = Clock;
+            var region = Storage.ReadRegion();
             var figures = game.ReadFigures();
             var previous = Storage.ReadCities().Single(s => s.CityId == game.CityId);
             Storage.WriteCity(WithIdentity(figures, previous.Seq + 1, clock.Day));
-            Storage.WriteEstimate(Estimate(figures, Storage.ReadRegion().Parameters));
+            Storage.WriteEstimate(Estimate(figures, region.Parameters));
+
+            // Settle the moves since this morning now, so none are lost if the city is closed next.
+            var closed = region.Cities.Where(c => c.CityId != game.CityId).Select(c => Storage.ReadEstimate(c.CityId))
+                .Where(c => c != null).Select(c => c!).ToDictionary(c => c.CityId, StringComparer.Ordinal);
+            var next = clock.Copy();
+            SettleMoves(next, figures, region, closed);
+            next.LoadedPopulation = Populations(figures);
+            foreach (var city in closed.Values) Storage.WriteEstimate(city);
+            Storage.WriteClock(next);
         }
 
         /// <summary>The loaded city has been closed. If it was not saved, what was played never happened as far as the
-        /// region knows: the estimate goes back to its last published figures.</summary>
+        /// region knows: the estimate goes back to its last published figures. (Known limit: people who moved in from
+        /// other cities during unsaved play are not given back to them.)</summary>
         public void OnCityClosed(IGameCity game, bool saved)
         {
             var clock = Clock;
@@ -180,7 +240,54 @@ namespace Regions.Mod
             next.Loaded = null;
             next.LoadedPopulation.Clear();
             next.MigrantOffers.Clear();
+            // Catch-up not finished: newcomers still owed, companies and households not yet moved, wait for the next load.
+            if (next.OwedIn.Values.Any(v => v > 0.5) || next.Progress != null)
+                if (!next.Outstanding.ContainsKey(game.CityId)) next.Outstanding[game.CityId] = new CatchUpGap();
+            foreach (var kv in next.OwedIn.Where(kv => kv.Value > 0.5))
+            {
+                var gap = next.Outstanding[game.CityId];
+                gap.People[kv.Key] = (gap.People.TryGetValue(kv.Key, out var v) ? v : 0) + kv.Value;
+            }
+            next.OwedIn.Clear();
+            if (next.Progress != null)
+            {
+                // Closed before the catch-up finished: what was not done is left for the next load.
+                if (!next.Outstanding.TryGetValue(game.CityId, out var gap)) next.Outstanding[game.CityId] = gap = new CatchUpGap();
+                foreach (var kv in next.Progress.CompaniesLeft) gap.Companies[kv.Key] = (gap.Companies.TryGetValue(kv.Key, out var v) ? v : 0) - kv.Value;
+                foreach (var kv in next.Progress.HouseholdsLeft) gap.People[kv.Key] = (gap.People.TryGetValue(kv.Key, out var v) ? v : 0) - kv.Value;
+                next.Progress = null;
+            }
             Storage.WriteClock(next);
+        }
+
+        /// <summary>One day's share of the catch-up: whole companies leave, households move out. Returns the people
+        /// moved out, by group.</summary>
+        private static Dictionary<string, double> CarryOutCatchUp(RegionClock clock, IGameCity game)
+        {
+            var movedOut = new Dictionary<string, double>(StringComparer.Ordinal);
+            var p = clock.Progress;
+            if (p == null || p.CityId != game.CityId || p.DaysLeft <= 0) { clock.Progress = null; return movedOut; }
+            foreach (var industry in p.CompaniesLeft.Keys.ToList())
+            {
+                var n = (int)Math.Ceiling(p.CompaniesLeft[industry] / (double)p.DaysLeft);
+                if (n > 0) game.RemoveCompanies(industry, n);
+                p.CompaniesLeft[industry] -= n;
+                if (p.CompaniesLeft[industry] <= 0) p.CompaniesLeft.Remove(industry);
+            }
+            foreach (var group in p.HouseholdsLeft.Keys.ToList())
+            {
+                var n = p.HouseholdsLeft[group] / p.DaysLeft;
+                if (n > 0)
+                {
+                    game.MoveOutHouseholds(group, n);
+                    movedOut[group] = n;
+                }
+                p.HouseholdsLeft[group] -= n;
+                if (p.HouseholdsLeft[group] <= 1e-9) p.HouseholdsLeft.Remove(group);
+            }
+            p.DaysLeft--;
+            if (p.DaysLeft <= 0 || (p.CompaniesLeft.Count == 0 && p.HouseholdsLeft.Count == 0)) clock.Progress = null;
+            return movedOut;
         }
 
         private static SortedDictionary<string, double> Populations(CitySnapshot figures) =>
@@ -199,6 +306,13 @@ namespace Regions.Mod
             {
                 if (!clock.LoadedPopulation.TryGetValue(g.GroupId, out var yesterday)) continue;
                 var change = (g.Population ?? 0) - yesterday;
+                // Catch-up moves were already counted in the region when the city was estimated; count them only once.
+                if (change > 1e-9 && clock.OwedIn.TryGetValue(g.GroupId, out var owedIn) && owedIn > 0)
+                {
+                    var n = Math.Min(change, owedIn);
+                    clock.OwedIn[g.GroupId] = owedIn - n;
+                    change -= n;
+                }
                 if (change > 1e-9)
                 {
                     var offers = clock.MigrantOffers.Where(o => o.Key.EndsWith("/" + g.GroupId, StringComparison.Ordinal) && o.Value > 0)
@@ -288,7 +402,8 @@ namespace Regions.Mod
                     offered += n;
                 }
                 var fromAbroad = r.ImmigrationRate * Math.Max(0, vacancies - inbound);
-                game.SetImmigrationLimit(g.GroupId, settings.Effects.ImmigrationLimit ? offered + fromAbroad : (double?)null);
+                var owed = clock.OwedIn.TryGetValue(g.GroupId, out var owedIn) ? owedIn : 0;
+                game.SetImmigrationLimit(g.GroupId, settings.Effects.ImmigrationLimit ? offered + fromAbroad + owed : (double?)null);
             }
         }
 
