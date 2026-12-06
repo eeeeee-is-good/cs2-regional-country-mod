@@ -1,96 +1,170 @@
-# Plan: a simpler regional mod (2026-12-05)
+# Plan: a regional mod that reacts and stays stable
 
-**Status:** agreed 2026-12-05; this is the plan. It replaces the old prototype and economic model plans, now in
-[archive/](archive/).
+**Status:** agreed 2026-12-05, steps rewritten simulator-first on 2026-12-05. This is the plan. The old prototype and
+economic model plans are in [archive/](archive/).
 
 | Step | Status |
 |---|---|
-| 1. Slim down | **Done** 2026-12-05. Tag `full-model-2026-11` keeps the full model. 1,085 tests pass (Engine 372, Scenarios 705, region folder 8). |
-| 2. Find the game hooks | Next |
-| 3-6 | Not started |
+| 1. Slim down | **Done** 2026-12-05. Tag `full-model-2026-11` keeps the full old model. 1,085 tests pass. |
+| 2. Settings and groups | Next |
+| 3-13 | Not started |
 
 ## Why
 
-The project grew from a research plan written for two developers, multiplayer and research-grade proof. What it
-should be is simpler: **connect your Cities: Skylines II cities into a region or country.** Two requirements:
+**Connect your Cities: Skylines II cities into a region or country.** Two requirements:
 
-1. **It reacts to your decisions.** What you build in one city changes the others: what goods cost, where people go.
+1. **It reacts to your decisions.** What you build in one city changes the others: what goods cost, where people go,
+   how busy the roads between them are.
 2. **It stays stable.** The economy must never spiral or die because of the mod.
 
 Realism stays only where it stops nonsense. For example, the game should not be able to spawn people from nowhere,
 so the region has a limited pool of people.
 
-The project is one developer from now on. All team process goes.
+## How we get there: simulator first
+
+**The whole mod is built and tuned in the simulator before any of it goes into the game.** The simulator runs the
+region the way the game will: **one city is "loaded"** (the one you are playing) and the others are closed and
+simulated roughly, exactly as the mod will do in CS2.
+
+The simulator has the same two parts the real mod will have:
+
+- **A stand-in for the game.** It plays the loaded city the way CS2 does *without* our mod: people move in whenever
+  there is demand, imports cost the same however much you import, businesses open and close with demand. Because it
+  behaves like the unmodded game, each mod effect can be seen working (mod off: the city fills with people from
+  nowhere; mod on: it can't).
+- **The mod.** The region folder, the pricing engine, the rough simulation of closed cities, and the effects with
+  their caps. It talks to the "game" only through a small interface:
+  - read the city's figures;
+  - set what the city pays for imports;
+  - limit immigration;
+  - make companies leave;
+  - make households move out;
+  - raise demand for an industry;
+  - add commuters.
+
+Going into the game later means writing a CS2 version of that interface. The mod code stays the same.
+
+### Grouped, not individual
+
+Nothing is simulated one building or one person at a time. Everything is **groups with numbers**:
+
+- **Goods:** a list (steel, food, ...), each with its prices and the transport modes it can use.
+- **Industries:** a list. Each makes one good, may use other goods as inputs, and has a number of companies with a
+  capacity and jobs per company.
+- **People:** households in a few education groups, with jobs and homes counted per group.
+
+The lists are data, not code, so adding or removing a good, an industry or a group is an edit to a table.
+
+### Every number is yours to change
+
+**Every number in the model is a setting with a default**: prices, transport costs, link capacities, the congestion
+curve, how fast prices move, how sensitive buyers are, migration rates, catch-up caps, everything. Settings live in
+the region file, and the sandbox has a settings panel to edit them and see the effect straight away. No number is
+fixed in the code.
 
 ## The model
 
-1. **Region.** Cities, links between them (road, rail or ship, with a distance) and the world market, reached through
-   outside connections.
-2. **Trade.**
-   - Each city reports what it makes and uses of each good.
-   - A city buys from the cheapest source after freight and the import tariff.
-   - A producer's price rises when the cities buying from it want more than it has spare (scarcity). It never rises
-     above what importing from the world would cost.
-3. **Tariff.** One import tariff on goods from the world. It is the only policy for now. Subsidies and every other
-   planned policy are cut.
-4. **People.**
+1. **Region.** Cities; links between them (road, rail or ship, with a distance and a capacity); and the world market,
+   reached through each city's outside connections.
+2. **Time.** The region moves forward in periods. A period is one in-game day played in the loaded city. Closed cities
+   move on with the region.
+3. **Trade.**
+   - Each city makes and uses goods (from its industries and its people).
+   - A city buys from the cheapest source after freight, congestion and the import tariff. When one source gets
+     dearer as more is bought from it, a city can buy from two or more at once.
+   - A producer's price rises when the cities buying from it want more than it has spare (scarcity).
+4. **Congestion.** Every link and every world connection has a capacity per day. Freight on it rises the busier it
+   is: almost flat when quiet, a little dearer at capacity, steeply dearer beyond it, up to a ceiling (proposed: 4×
+   normal freight). There is no hard limit. This includes imports: a region importing a lot through one road pays more
+   for its imports. Commuters count toward how busy a link is.
+5. **Tariff.** One import tariff on goods from the world, the only policy.
+6. **People.**
    - The region has a set population. Moves between cities cancel out: someone who arrives in one city left another.
-   - People move along links toward jobs.
-   - Arrivals from abroad are a limited trickle. People emigrate when unemployment is high.
-   - Workers commute over short links (up to 60 km). There is no economic need for this; it is kept for the traffic.
-5. **Time.** The region moves forward in periods. A period is one in-game day played in any city.
-6. **Closed cities.**
-   - Cities you are not playing keep being simulated roughly, as numbers: production, use, companies, population,
-     jobs. This is the simulator built in Phases 2 and 4, which now becomes part of the mod instead of a test tool.
-7. **Catch-up when a city loads.** The mod changes the city toward what was simulated while it was closed:
-   - **Companies leave** an industry that shrank. Their buildings stay standing and empty. Buildings are never deleted.
-   - **Households move out** if the city lost people to its neighbours. Their homes stay standing and empty.
-   - **Growth:** the mod does not create companies. It raises the real demand for that industry for a while, and the
+   - People move along links toward jobs. Arrivals from abroad are a limited trickle; people emigrate when
+     unemployment is high.
+   - The loaded city can only take in as many people as the region has to spare.
+   - Workers commute over short links. This adds traffic and congestion, and that is why it is kept.
+7. **Closed cities.** Simulated roughly with the same groups: industries, companies, people, jobs.
+8. **Catch-up when a city loads.** The mod changes the city toward what was simulated while it was closed:
+   - **companies leave** an industry that shrank (their buildings stay standing and empty; buildings are never
+     deleted);
+   - **households move out** if the city lost people (their homes stay standing and empty);
+   - **growth:** the mod does not create companies; it raises the real demand for that industry for a while and the
      game builds or fills buildings itself.
-8. **While you play.**
-   - Imported goods cost what the region says.
-   - The number of people who can move in is limited by the region's spare people.
-   - Commuters from linked cities appear as traffic.
-   - A panel shows the region: who trades with whom, prices, population, and what catch-up did.
+9. **While you play.** Imports cost what the region says; immigration is limited; commuters appear as traffic; a
+   panel shows the region.
 
 ## Stability rules
 
-These are the guarantees behind "the economy shouldn't randomly die". Each one gets a test.
+The guarantees behind "the economy shouldn't randomly die". Each one gets a test, run on the default settings and on
+random settings within sensible ranges.
 
 | Rule | What it prevents |
 |---|---|
-| The world market is always available, so no city is ever cut off from a good | Shortages that collapse a city |
-| A city's price stays between the producer price and the world import price (plus tariff) | Runaway prices |
-| Prices move at most 2% of the producer price per period | Sudden shocks |
+| The world market is always available: no city is ever cut off from a good | Shortages that collapse a city |
+| Freight on a link or world connection never goes above its ceiling, so prices have an upper bound | Runaway prices |
+| Prices move at most a set step per period (default 2% of the producer price) | Sudden shocks |
+| Adding a link or capacity never makes any price higher | Building infrastructure backfiring |
+| Prices and flows settle; a city does not flip back and forth between sources | Oscillation |
 | Moves between cities cancel out, and arrivals from abroad are capped | People appearing from nowhere |
-| Catch-up is capped per load (proposed: at most 15% of an industry's companies and 10% of households) and spread over the first 3 in-game days. A city closed for a long time catches up over several loads | A city emptied in one go |
-| Every game effect has a maximum size, a log entry and an off switch in the settings, and turns itself off if a check fails | A bug quietly wrecking a city |
-| Random regions run for hundreds of periods without growing swings, collapse or negative numbers | Feedback loops nobody thought of |
+| Catch-up is capped per load (default: at most 15% of an industry's companies and 10% of households) and spread over the first 3 in-game days. A long-closed city catches up over several loads | A city emptied in one go |
+| Every game effect has a maximum size, a log entry and an off switch, and turns itself off if a check fails | A bug quietly wrecking a city |
+| Random regions with random play order run for hundreds of in-game days without growing swings, collapse or negative numbers | Feedback loops nobody thought of |
 
-## What stays and what goes
+## Steps, in order
 
-Before anything is deleted, the current state gets the tag `full-model-2026-11`, so it can always be recovered.
+Each step ends with `dotnet build` and `dotnet test` passing, something you can try in the sandbox, and is merged
+on its own.
 
-| Part | Now | Plan |
-|---|---|---|
-| Engine: routes, freight, cheapest source | `RouteGraph`, `LandedCostEngine` | **Keep**, simplified |
-| Engine: scarcity pricing | `ScarcityEvaluator` | **Keep** |
-| Engine: gradual prices | `SignalPlanner` | **Keep** |
-| Engine: supply rule (trust in reported figures) | `SupplyRule` | **Keep**, simpler: a figure is used or it isn't |
-| Engine: tariffs and subsidies | `PolicyEvaluator` | **Keep tariffs only**; remove subsidies and budgets |
-| Engine: data ageing, exposure report | `Freshness`, `ExposureReport` | **Remove**: closed cities are simulated and caught up instead |
-| Engine: replay hashes | `InputHasher`, pinned hashes | **Remove** |
-| Engine: 7-rule invariant checker | `InvariantChecker` | **Replace** with the stability tests above |
-| Simulator: goods, people, migration, commuting, businesses | `GoodsDynamics`, `PeopleDynamics`, `RegionSimulation` | **Keep**: it now runs closed cities. Add the catch-up calculation |
-| Contracts: JSON schemas, golden files, versioning rules | `Contracts/` | **Replace** with plain C# classes saved as JSON, with one version number in each file |
-| Region store: inbox, conflicts, hashes, crash recovery | `RegionStore/` | **Replace** with a plain region folder (one file per city plus the region file), written safely (write a temporary file, then rename) |
-| `regions` command-line tool | `ScenarioRunner/` | **Remove**: the sandbox covers it |
-| Sandbox | `RegionsPlayground/` | **Keep**. Add a catch-up preview: "load this city after N periods, and this is what changes" |
-| Tests | about 1,500 | **Keep** the tests of kept parts, delete the rest, add the stability and catch-up tests |
-| CI | three operating systems | **Windows only**. Three were for cross-machine replay hashes |
-| Mod skeleton | branch `feature/b1-mod-skeleton` | **Reuse** as the start of the mod |
-| Docs | research log, handoff, map spec, ARCHITECTURE, ASSUMPTIONS and two plans: about 54,000 words | Move to `docs/archive/` as background. Keep this plan and a short `docs/GAME_HOOKS.md`: the game checks below, taken from ASSUMPTIONS.md |
-| CLAUDE.md | rules for two developers | **Rewritten** short for one developer (done with this plan) |
+### In the simulator
+
+1. **Slim down.** **Done** 2026-12-05: removed the CLI, replay hashes, invariant checker, data ageing, exposure report,
+   subsidies, confidence levels, schemas and the store's conflict handling; plain region folder; old docs archived.
+2. **Settings and groups.**
+   - Every number in the engine and simulator moves into settings with defaults, saved in the region file.
+   - Goods, industries and household groups become editable lists.
+   - The sandbox gets a settings panel, and the map works with more than one good.
+   - Done when: you can change any number in the sandbox and see what it does, and add or remove a good or industry.
+3. **Time and play sessions.**
+   - Game days and a region clock.
+   - Load a city, play it for some days, save, switch to another city. Closed cities move on.
+   - It all runs through the real region folder, as it will in the game.
+   - The sandbox gets a play mode: a clock, the loaded city, "play N days", "switch city".
+4. **Game stand-in and mod split.**
+   - The loaded city is played by the stand-in, which behaves like unmodded CS2.
+   - The mod talks to it only through the game interface listed above.
+   - The sandbox can switch each mod effect on and off to compare against the unmodded game.
+5. **Congestion.**
+   - Link and world connection capacities; freight rising with use, up to its ceiling.
+   - Flows of goods (and later commuters) worked out together with prices until they settle; buying from more than
+     one source.
+   - The sandbox colours links from quiet to jammed and shows congestion in each price.
+6. **People.**
+   - The regional population pool, migration along links, arrivals and departures abroad.
+   - The immigration limit on the loaded city.
+   - Commuting, adding to link traffic.
+7. **Closed cities and catch-up.**
+   - Closed cities simulated with company counts per industry.
+   - On load: companies leave, households move out, demand is raised for growth, all capped and spread over days.
+   - The sandbox previews what will happen when a city loads, then shows it happening.
+8. **More goods and supply chains.** A handful of main goods, with industries that use other goods as inputs, so a
+   shortage of one good spreads along the chain.
+9. **Long stability runs.** Random regions, random settings, random play order (for example one city played for a
+   year while the others stay closed), hundreds of in-game days. Fix whatever they find.
+
+### In the game
+
+10. **Find the game hooks** by reading the game code (no game run): for each row in "Game checks", is there a safe
+    way to do it, and how? This only reads code, so it can also be done alongside the simulator steps for an early
+    warning.
+11. **The mod reads and reports.** The skeleton mod (branch `feature/b1-mod-skeleton`) runs in the game through the
+    shared test queue, reads the city's figures and writes the city's file on save. It changes nothing; the test
+    confirms the city behaves exactly as without the mod.
+12. **The mod reads the region.** When a city loads, the mod works out its prices, immigration allowance and
+    catch-up, and shows them in a panel. It changes nothing yet.
+13. **Effects, one at a time**, each capped, logged, with an off switch, tested on a disposable copy: catch-up,
+    the immigration limit, import prices, raised demand, commuter traffic. Checks for several effects are bundled into
+    one queued test where possible.
 
 ## Game checks
 
@@ -103,57 +177,27 @@ isn't safe, that feature only shows information in the panel and doesn't change 
 | Load and save signals; a folder the mod can write to | Everything | V-04, V-05 (partly verified) |
 | Read production and use per good, company counts, population, jobs, unemployment | Reporting a city | V-10 to V-13 |
 | Change what one city pays for imported goods, without changing prices everywhere | Trade | V-17 (the hardest one) |
-| Limit how many people move in | Migration | new V-33; see V-23 |
-| Make a company leave without deleting its building | Catch-up | new V-34 |
-| Make households move out without deleting homes | Catch-up | new V-35; see V-23 |
+| Limit how many people move in | Migration | V-33; see V-23 |
+| Make a company leave without deleting its building | Catch-up | V-34 |
+| Make households move out without deleting homes | Catch-up | V-35; see V-23 |
 | Raise the real demand for an industry (not just the bar on screen) | Catch-up growth | V-21 |
 | Add commuter traffic at an outside connection | Commuting | V-24 |
 
-## Steps
-
-Each step ends with `dotnet build` and `dotnet test` passing and is merged on its own.
-
-1. **Slim down.** Tag `full-model-2026-11`, then:
-   - remove what the table says to remove;
-   - replace Contracts and the region store with the plain versions;
-   - move the old docs to `docs/archive/` and write `docs/GAME_HOOKS.md`;
-   - switch CI to Windows only.
-
-   The sandbox must still work and the kept tests still pass.
-2. **Find the game hooks** by reading the game code (no game run). For each row in the game checks table: is
-   there a safe way to do it, and how? This decides what the later steps can promise, so it comes before more model
-   work.
-3. **Catch-up and stability in the model.**
-   - Add the catch-up calculation: who leaves, who moves out, which demand to raise, all with caps.
-   - Add region time, and the population pool across loaded and closed cities.
-   - Add the stability tests.
-   - Add the catch-up preview to the sandbox.
-4. **The mod reads and reports.**
-   - The skeleton mod runs in the game through the shared test queue.
-   - It reads the city's figures and writes the city's file on save.
-   - It changes nothing in the game. The test confirms the city behaves exactly as without the mod.
-5. **The mod reads the region.**
-   - When a city loads, the mod reads the other cities and works out its prices, migration allowance and catch-up.
-   - It shows them in a panel and changes nothing yet.
-6. **Effects, one at a time**, each capped, logged, with an off switch, tested on a disposable copy:
-   1. catch-up (companies leave, households move out);
-   2. the migration limit;
-   3. import prices;
-   4. demand for growth;
-   5. commuter traffic.
-
-   Within each test round, the checks for several effects are bundled into one queued test where possible.
-
-## Decisions taken (2026-12-05)
+## Decisions taken
 
 - **One developer.** No team process.
-- **Inflation:** not needed. It was never built.
-- **Policies:** keep the import tariff; cut subsidies and every other planned policy.
-- **Migration:** stays, as a limited regional population pool.
-- **Commuting:** stays, for traffic.
-- **Closed cities:** simulated while closed.
-- **Catch-up at load:** allowed, by making companies leave and households move out. Buildings stay. This replaces
-  the old rule against changing a city at load.
+- **Simulator first** (2026-12-05): the whole mod is built and tuned in the simulator, with one loaded city, before
+  any game work.
+- **Grouped model** (2026-12-05): goods, industries and people as groups with numbers, defined as editable lists.
+  No individual buildings or people.
+- **Every number editable** (2026-12-05): all settings in the region file and the sandbox, with defaults.
+- **Congestion instead of hard limits** (2026-12-05): links and world connections get dearer the busier they are, up
+  to a ceiling.
+- **Inflation:** not needed.
+- **Policies:** the import tariff only.
+- **Migration:** a limited regional population pool. **Commuting:** kept, for traffic.
+- **Closed cities:** simulated while closed. **Catch-up at load:** companies leave and households move out, capped;
+  buildings stay.
 
 **Still ruled out:**
 - shipping actual goods between saves;
@@ -162,13 +206,19 @@ Each step ends with `dotnet build` and `dotnet test` passing and is merged on it
 - faking the demand bar;
 - writing to the city's money without a verified hook.
 
-## Open, with proposed defaults
+## Defaults to start from
 
-Change any of these during review:
+All of these become settings in step 2; change any of them in the sandbox.
 
-- **Catch-up caps:** 15% of an industry's companies and 10% of households per load, spread over 3 in-game days.
-- **Period length:** one in-game day played, in any city.
-- **Goods:** start with a handful of the main industrial goods (names confirmed against the game's resource list,
-  V-10), then the rest.
-- **Arrivals from abroad:** a small fixed rate per period, as in the Phase 4 simulator.
-- **Tariff:** one percentage for the whole region, set in the region file or the sandbox, applied to world imports only.
+| Setting | Default |
+|---|---|
+| Period | one in-game day played |
+| Price step | at most 2% of the producer price per period |
+| Link capacity per day | road 1,000; rail 3,000; ship 8,000 (per link, editable per link) |
+| Congestion curve | +15% freight at capacity, rising with the 4th power of use/capacity, at most 4× normal freight |
+| Scarcity | +25% of the producer price per 100% overload, at most +100% |
+| Catch-up caps | 15% of an industry's companies and 10% of households per load, over 3 in-game days |
+| Commuting distance | up to 60 km |
+| Arrivals from abroad | a small fixed rate per period, as in the current simulator |
+| Tariff | one percentage for the region, on world imports only |
+| Goods | steel to start; a handful of main goods in step 8 |
