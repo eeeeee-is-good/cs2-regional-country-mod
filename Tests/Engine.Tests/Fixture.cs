@@ -17,7 +17,6 @@ public sealed class Fixture
 {
     public RegionManifest Manifest { get; set; } = new();
     public List<CitySnapshot> Snapshots { get; set; } = new();
-    public List<ResourceDefinition> Resources { get; set; } = ResourceTable.Default();
 
     public static Fixture GoldenBasic()
     {
@@ -49,16 +48,7 @@ public sealed class Fixture
                     Link("ab-road-01", TransportMode.Road, "oc-road-east-01", "oc-road-west-01"),
                 },
                 WorldGateways = { new WorldGateway { CityId = "city-b", EndpointKey = "oc-road-south-01", Mode = TransportMode.Road, DistanceKm = 100 } },
-                Parameters = new ModelParameters
-                {
-                    ModeCosts =
-                    {
-                        new ModeCost { Mode = TransportMode.Road, FixedCost = 2, CostPerKm = 0.1 },
-                        new ModeCost { Mode = TransportMode.Rail, FixedCost = 18, CostPerKm = 0.04 },
-                        new ModeCost { Mode = TransportMode.Ship, FixedCost = 30, CostPerKm = 0.01 },
-                    },
-                    ResourcePrices = { new ResourcePrice { ResourceId = "Steel", RegionalProducerPriceIndex = 100, WorldProducerPriceIndex = 128 } },
-                },
+                Parameters = RegionDefaults.Parameters(), // steel 100 / world 128; road 2 + 0.1/km, rail 18 + 0.04/km, ship 30 + 0.01/km
             },
             Snapshots =
             {
@@ -95,7 +85,7 @@ public sealed class Fixture
         };
     }
 
-    public RegionState State() => new(Manifest, Snapshots, Resources);
+    public RegionState State() => new(Manifest, Snapshots);
 
     public QuoteResult Quote(string dest = "city-b", string resource = "Steel") =>
         new LandedCostEngine().Quote(State(), new QuoteRequest { DestCityId = dest, ResourceId = resource });
@@ -105,8 +95,8 @@ public sealed class Fixture
     public LinkEntry Link(string linkId) => Manifest.Links.Single(l => l.LinkId == linkId);
     public ModeCost Cost(TransportMode mode) => Manifest.Parameters.ModeCosts.Single(c => c.Mode == mode);
     public void RemoveLink(string linkId) => Manifest.Links.RemoveAll(l => l.LinkId == linkId);
-    public void SetSteelModes(params TransportMode[] modes) =>
-        Resources = Resources.Select(r => r.ResourceId == "Steel" ? new ResourceDefinition("Steel", modes) : r).ToList();
+    public GoodDefinition SteelGood => Manifest.Parameters.Goods.Single(g => g.Id == "Steel");
+    public void SetSteelModes(params TransportMode[] modes) => SteelGood.Modes = modes.ToList();
 }
 
 public static class Q

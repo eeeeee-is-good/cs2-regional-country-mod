@@ -7,10 +7,32 @@ longer be read as it is.
 | Class | File | Written by | Read by |
 |---|---|---|---|
 | `RegionManifest` | `region.json` | you (later the region UI) | engine, mod (to find its city id) |
+| `ModelParameters` (in `region.json`, as `parameters`) | | you, or the sandbox's settings editor | engine, simulator |
 | `CitySnapshot` | `cities/<cityId>.json` | the mod when a city is saved, or the simulator | engine |
 | `QuoteResult` | not saved | engine | sandbox, tests, later the in-game panel |
 
 The applied prices (`SignalState`, `signals.json`) are defined in the engine. See [RegionStore/README.md](../RegionStore/README.md) for the folder.
+
+## Settings
+
+Every number of the model is in `ModelParameters` (`Settings.cs`), with defaults in `RegionDefaults.cs`. None is a
+game constant, and none is fixed in the code.
+
+| Setting | What it holds |
+|---|---|
+| `goods` | Each good: id, name, producer price, world price, the transport modes it can use, households' price sensitivity |
+| `industries` | Each industry: the good it makes, capacity per company, jobs per unit made by people group, goods used up per unit (supply chains, not simulated yet) |
+| `peopleGroups` | Each group: id, name, population in a city that reports none |
+| `modeCosts` | Freight per link by mode: fixed cost + cost per km |
+| `importTariffs` | Customs on world goods, at most one per good |
+| `scarcity` | The supply curve's slope and cap; null = off |
+| `prices` | How fast applied prices move (`maxStepFraction`) |
+| `economy` | How output, household use and companies react per period |
+| `people` | Jobs, homes, commuting, migration and arrivals from abroad per period |
+
+Goods, industries and groups are lists: add or remove them by editing the list. Ids must be unique. Industries refer
+to goods by id; jobs tables refer to groups by id. The engine checks what it uses (`RegionStateValidator`); the
+simulator checks the rest (`SettingsCheck`), and both report problems in words.
 
 ## Rules
 

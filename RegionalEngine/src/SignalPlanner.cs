@@ -5,13 +5,6 @@ using Regions.Contracts;
 
 namespace Regions.Engine
 {
-    /// <summary>How fast an applied price may move.</summary>
-    public sealed class SignalRule
-    {
-        /// <summary>Largest move per period, as a fraction of the resource's regional producer price (0.02 = 2%).</summary>
-        public double MaxStepFraction { get; set; } = 0.02;
-    }
-
     public enum SignalStatus
     {
         /// <summary>First period with a target: the applied price starts at the target (nothing was applied before).</summary>
@@ -65,23 +58,24 @@ namespace Regions.Engine
     public static class SignalPlanner
     {
         /// <param name="active">Cities that are loaded this period; null means all.</param>
-        public static SignalState Step(SignalState? previous, RegionState state, LandedCostEngine engine, SignalRule rule, ISet<string>? active = null)
+        public static SignalState Step(SignalState? previous, RegionState state, LandedCostEngine engine, ISet<string>? active = null)
         {
-            if (!Num.IsFiniteNonNegative(rule.MaxStepFraction)) throw new ArgumentException("MaxStepFraction must be finite and >= 0", nameof(rule));
             var m = state.Manifest;
+            var rule = m.Parameters.Prices;
+            if (!Num.IsFiniteNonNegative(rule.MaxStepFraction)) throw new RegionStateException(new[] { "prices.maxStepFraction must be finite and >= 0" });
             var prev = (previous?.Signals ?? new List<CitySignal>())
                 .ToDictionary(s => s.CityId + "\u0000" + s.ResourceId, StringComparer.Ordinal);
             var latest = state.Snapshots.ToDictionary(s => s.CityId, StringComparer.Ordinal);
             var next = new SignalState { Period = (previous?.Period ?? 0) + 1 };
 
-            var resources = m.Parameters.ResourcePrices.Select(r => r.ResourceId)
+            var resources = m.Parameters.Goods.Select(g => g.Id)
                 .Concat(state.Snapshots.SelectMany(s => s.Resources.Select(r => r.ResourceId)))
                 .Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
 
             foreach (var resourceId in resources)
             {
-                var price = m.Parameters.ResourcePrices.FirstOrDefault(p => p.ResourceId == resourceId);
-                var basePrice = price?.RegionalProducerPriceIndex ?? 0;
+                var price = state.Good(resourceId);
+                var basePrice = price?.ProducerPrice ?? 0;
                 var maxStep = rule.MaxStepFraction * basePrice;
                 var markets = engine.Markets(state, resourceId).ToDictionary(x => x.CityId, StringComparer.Ordinal);
 

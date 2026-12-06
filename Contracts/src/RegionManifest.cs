@@ -62,15 +62,26 @@ namespace Regions.Contracts
         public double DistanceKm { get; set; }
     }
 
-    /// <summary>Model settings. The numbers are model inputs, not game constants.</summary>
+    /// <summary>
+    /// Every number of the model, with defaults (RegionDefaults). Edit them in the region file or the sandbox. They are
+    /// model inputs, not game constants.
+    /// </summary>
     public sealed class ModelParameters
     {
+        /// <summary>The goods cities make, use and trade.</summary>
+        public List<GoodDefinition> Goods { get; set; } = new List<GoodDefinition>();
+        /// <summary>The kinds of business, each making one good.</summary>
+        public List<IndustryDefinition> Industries { get; set; } = new List<IndustryDefinition>();
+        /// <summary>Groups of people, each with its own jobs.</summary>
+        public List<PeopleGroup> PeopleGroups { get; set; } = new List<PeopleGroup>();
         public List<ModeCost> ModeCosts { get; set; } = new List<ModeCost>();
-        public List<ResourcePrice> ResourcePrices { get; set; } = new List<ResourcePrice>();
-        /// <summary>Import tariffs on world goods, at most one per resource.</summary>
+        /// <summary>Import tariffs on world goods, at most one per good.</summary>
         public List<ImportTariff> ImportTariffs { get; set; } = new List<ImportTariff>();
         /// <summary>null = no scarcity pricing: suppliers sell any quantity at the producer price.</summary>
         public ScarcityRule? Scarcity { get; set; }
+        public PriceRule Prices { get; set; } = new PriceRule();
+        public EconomyRule Economy { get; set; } = new EconomyRule();
+        public PeopleRule People { get; set; } = new PeopleRule();
     }
 
     /// <summary>
@@ -100,14 +111,5 @@ namespace Regions.Contracts
         /// <summary>Charged once per link travelled.</summary>
         public double FixedCost { get; set; }
         public double CostPerKm { get; set; }
-    }
-
-    public sealed class ResourcePrice
-    {
-        public string ResourceId { get; set; } = "";
-        /// <summary>A region city's price at its own gate, before freight.</summary>
-        public double RegionalProducerPriceIndex { get; set; }
-        /// <summary>The world market's price, before freight to the city.</summary>
-        public double WorldProducerPriceIndex { get; set; }
     }
 }

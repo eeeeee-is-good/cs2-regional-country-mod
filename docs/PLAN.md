@@ -6,8 +6,9 @@ economic model plans are in [archive/](archive/).
 | Step | Status |
 |---|---|
 | 1. Slim down | **Done** 2026-12-05. Tag `full-model-2026-11` keeps the full old model. 1,085 tests pass. |
-| 2. Settings and groups | Next |
-| 3-13 | Not started |
+| 2. Settings and groups | **Done** 2026-12-05. Every number is a setting (`ModelParameters`, defaults in `RegionDefaults`); goods, industries and people groups are lists; cities are grouped models (`CityModel`); the sandbox has a settings editor and a good selector. |
+| 3. Time and play sessions | Next |
+| 4-13 | Not started |
 
 ## Why
 

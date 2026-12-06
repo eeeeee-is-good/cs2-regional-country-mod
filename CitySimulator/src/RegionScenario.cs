@@ -18,25 +18,13 @@ namespace Regions.Simulator
             Manifest = new RegionManifest
             {
                 RegionId = "region-" + name.ToLowerInvariant(),
-                Parameters = new ModelParameters
-                {
-                    // Test values. Arbitrary model inputs, not game constants.
-                    ModeCosts =
-                    {
-                        new ModeCost { Mode = TransportMode.Road, FixedCost = 2, CostPerKm = 0.1 },
-                        new ModeCost { Mode = TransportMode.Rail, FixedCost = 18, CostPerKm = 0.04 },
-                        new ModeCost { Mode = TransportMode.Ship, FixedCost = 30, CostPerKm = 0.01 },
-                    },
-                    ResourcePrices = { new ResourcePrice { ResourceId = "Steel", RegionalProducerPriceIndex = 100, WorldProducerPriceIndex = 128 } },
-                },
+                Parameters = RegionDefaults.Parameters(),
             };
         }
 
         public string Name { get; }
         public string Description { get; }
         public RegionManifest Manifest { get; }
-        public List<ResourceDefinition> Resources { get; } = ResourceTable.Default();
-
         private readonly SortedDictionary<string, CitySnapshot> _latest = new SortedDictionary<string, CitySnapshot>(StringComparer.Ordinal);
         /// <summary>Each city's latest snapshot, in city id order.</summary>
         public IReadOnlyList<CitySnapshot> LatestSnapshots => _latest.Values.ToList();
@@ -87,7 +75,7 @@ namespace Regions.Simulator
             return this;
         }
 
-        public RegionState ToState() => new RegionState(Manifest, _latest.Values, Resources);
+        public RegionState ToState() => new RegionState(Manifest, _latest.Values);
 
         /// <summary>Sorts every list in the region file, so identical regions are saved as identical bytes.</summary>
         public RegionScenario SortManifest()
@@ -100,7 +88,7 @@ namespace Regions.Simulator
                 return c != 0 ? c : string.CompareOrdinal(x.EndpointKey, y.EndpointKey);
             });
             Sort(Manifest.Parameters.ModeCosts, (x, y) => x.Mode.CompareTo(y.Mode));
-            Sort(Manifest.Parameters.ResourcePrices, (x, y) => string.CompareOrdinal(x.ResourceId, y.ResourceId));
+            Sort(Manifest.Parameters.Goods, (x, y) => string.CompareOrdinal(x.Id, y.Id));
             Sort(Manifest.Parameters.ImportTariffs, (x, y) => string.CompareOrdinal(x.ResourceId, y.ResourceId));
             return this;
         }

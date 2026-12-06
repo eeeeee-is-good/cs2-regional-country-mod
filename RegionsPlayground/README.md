@@ -24,9 +24,10 @@ Then open <http://localhost:5280> in your browser. Stop it with Ctrl+C in the te
 - **On the map:** each city shows the cheapest delivered steel price, from green (as cheap as local production) to red (as expensive as the world market or worse). Producing cities show "makes steel".
 - **Selecting a city** highlights the winning supply route and animates goods along it. The side panel breaks every offer down into producer price, scarcity, freight and customs, or gives the reason it was excluded.
 - **Links you draw** follow the map distance as you drag cities. Type a distance to fix it instead.
-- **Import tariff:** customs on world steel. It is never charged on trade between your cities.
-- **Prices and transport costs:** the steel producer and world prices, and each mode's fixed and per-km cost.
-- **Supply and demand** (on by default, in "Prices and transport costs"):
+- **Showing** (top right) picks which good the map, the panels and the Over time chart show.
+- **Settings** (bottom of the side panel) lists every number of the model: goods (prices, modes, price sensitivity), industries (capacity per company, jobs per unit by people group), people groups, transport costs, import tariffs, scarcity pricing, the price step, and how businesses, households and people react. Add or remove goods, industries and groups with **+ Add** and **Remove**. Renaming a good's id updates everything that refers to it. A bad number is reported in the red box above the map.
+- **Cities** report figures per good: output, local use, capacity and companies. Pick a good at the top, select a city and tick "Makes or uses …".
+- **Supply and demand** (on by default; "Scarcity pricing" in the settings):
   - A producer sells its spare steel at the normal price. When the cities leaning on it need more, its price climbs (default +25% of the price per 100% overload, at most +100%), until buyers would rather import or buy elsewhere.
   - An overloaded producer's map tag shows "sells at …".
   - Selecting a producer shows **its supply and demand chart**: the supply curve, each buyer's demand step at the price where it would switch, and the price where they meet. A table lists who buys, who is on the edge and who goes elsewhere.
@@ -40,10 +41,10 @@ Then open <http://localhost:5280> in your browser. Stop it with Ctrl+C in the te
   - Pick what to chart: buying price (applied or target), selling price, steel made, used or capacity, population, unemployment, commuters. The table gives each city's first and last value.
   - Everything here is synthetic and labelled as such. Nothing is applied to the game. If you edit the map after a run, the panel says so; press Run again.
   - **Try this:** load G01 (Carford imports at 140). Add a change in period 10 with world price +50 and run 60 periods. Carford's price climbs 2 a period to 204, and its steel use falls. Or load G03 with people on and capacity −30 for Ironvale: capacity drops, then businesses rebuild it while the shortage lasts.
-- **Load an example** opens the built-in scenarios (G01–G10, corridor). Your current map is kept in the browser between visits. **Export** and **Import** save it to a file.
+- **Load an example** opens the built-in scenarios (G01–G04, G10, corridor). Your current map is kept in the browser between visits. **Export** and **Import** save it to a file. Maps saved before settings existed (steel only) are converted when opened.
 
 ## How it works
 
 `Playground.cs` turns the map into a real `RegionState`: one synthetic city per map city, one transport gate per mode it uses, and one snapshot each. It then calls `LandedCostEngine.Quote` and `Markets`. **Over time** posts the map to `/api/simulate`, which builds the same region as a `RegionScenario` (`Playground.ToScenario`) and runs `RegionSimulation`, with `PeopleDynamics` when people are on. The server keeps no state: the page posts the whole map and gets the analysis back. `Tests/Scenarios.Tests/PlaygroundTests.cs` checks that the sandbox gives exactly the engine's prices for every built-in scenario.
 
-This version models one resource (Steel). A city's spare is its output minus its local use, capped by capacity when known; a city whose output or use is left empty (unknown) does not sell. Scarcity pricing follows the rule in [Contracts/README.md](../Contracts/README.md) "How a price is worked out".
+A city's spare is its output minus its local use, capped by capacity when known; a city whose output or use is left empty (unknown) does not sell. Scarcity pricing follows the rule in [Contracts/README.md](../Contracts/README.md) "How a price is worked out".

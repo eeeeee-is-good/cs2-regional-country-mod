@@ -84,8 +84,7 @@ public sealed class RegionFolder
     }
 
     /// <summary>The region and every city's latest snapshot, ready for the engine.</summary>
-    public RegionState LoadState(IEnumerable<ResourceDefinition>? resources = null) =>
-        new(ReadRegion(), ReadCities(), resources ?? ResourceTable.Default());
+    public RegionState LoadState() => new(ReadRegion(), ReadCities());
 
     /// <summary>The applied prices, or null before the first period.</summary>
     public SignalState? ReadSignals() => File.Exists(SignalsPath) ? Read<SignalState>(SignalsPath) : null;
@@ -94,9 +93,9 @@ public sealed class RegionFolder
     /// Moves the region on one period: every active city's applied prices step toward the current targets; inactive
     /// cities stay frozen. Saved safely. The same files and previous state always give the same result.
     /// </summary>
-    public SignalState AdvancePeriod(SignalRule rule, ISet<string>? active = null, IEnumerable<ResourceDefinition>? resources = null)
+    public SignalState AdvancePeriod(ISet<string>? active = null)
     {
-        var next = SignalPlanner.Step(ReadSignals(), LoadState(resources), new LandedCostEngine(), rule, active);
+        var next = SignalPlanner.Step(ReadSignals(), LoadState(), new LandedCostEngine(), active);
         AtomicWrite(SignalsPath, RegionJson.ToBytes(next));
         return next;
     }

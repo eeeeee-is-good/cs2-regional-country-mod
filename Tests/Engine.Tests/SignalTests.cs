@@ -12,14 +12,13 @@ namespace Regions.Engine.Tests;
 public class SignalTests
 {
     private static readonly LandedCostEngine Engine = new();
-    private static readonly SignalRule Rule = new();
 
     private static CitySignal Of(SignalState s, string city) => s.Signals.Single(x => x.CityId == city && x.ResourceId == "Steel");
 
     private static SignalState Step(Fixture f, SignalState? prev, params string[] inactive)
     {
         var active = inactive.Length == 0 ? null : new HashSet<string>(f.Manifest.Cities.Select(c => c.CityId).Except(inactive));
-        return SignalPlanner.Step(prev, f.State(), Engine, Rule, active);
+        return SignalPlanner.Step(prev, f.State(), Engine, active);
     }
 
     /// <summary>Push both A-B links far enough that the world (140) becomes the cheapest offer for Carford.</summary>
@@ -63,13 +62,16 @@ public class SignalTests
     public void Step_size_follows_the_rule()
     {
         var f = Fixture.GoldenBasic();
-        var s = SignalPlanner.Step(null, f.State(), Engine, Rule);
+        var s = SignalPlanner.Step(null, f.State(), Engine);
         CutCheapSupply(f);
-        s = SignalPlanner.Step(s, f.State(), Engine, new SignalRule { MaxStepFraction = 0.05 });
+        f.Manifest.Parameters.Prices.MaxStepFraction = 0.05;
+        s = SignalPlanner.Step(s, f.State(), Engine);
         Assert.Equal(139, Of(s, "city-b").Buy.Applied);
-        s = SignalPlanner.Step(s, f.State(), Engine, new SignalRule { MaxStepFraction = 0 });
+        f.Manifest.Parameters.Prices.MaxStepFraction = 0;
+        s = SignalPlanner.Step(s, f.State(), Engine);
         Assert.Equal(139, Of(s, "city-b").Buy.Applied);                  // a zero step never moves
-        Assert.Throws<ArgumentException>(() => SignalPlanner.Step(s, f.State(), Engine, new SignalRule { MaxStepFraction = -1 }));
+        f.Manifest.Parameters.Prices.MaxStepFraction = -1;
+        Assert.Throws<RegionStateException>(() => SignalPlanner.Step(s, f.State(), Engine));
     }
 
     [Fact]

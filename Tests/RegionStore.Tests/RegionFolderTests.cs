@@ -105,11 +105,11 @@ public sealed class RegionFolderTests : IDisposable
     {
         var folder = FromScenario("G03");
         Assert.Null(folder.ReadSignals());
-        var first = folder.AdvancePeriod(new SignalRule());
+        var first = folder.AdvancePeriod();
         Assert.Equal(1, first.Period);
 
         var reopened = RegionFolder.Open(folder.Root);
-        var second = reopened.AdvancePeriod(new SignalRule(), active: new HashSet<string> { "ironvale" });
+        var second = reopened.AdvancePeriod(active: new HashSet<string> { "ironvale" });
         Assert.Equal(2, second.Period);
         Assert.Equal(SignalStatus.Frozen, second.Signals.Single(s => s.CityId == "carford").Buy.Status);
         Assert.Equal(RegionJson.ToBytes(second), File.ReadAllBytes(reopened.SignalsPath));

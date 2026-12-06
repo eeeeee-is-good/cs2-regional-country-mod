@@ -103,7 +103,7 @@ namespace Regions.Engine
         {
             var rule = ctx.Manifest.Parameters.Scarcity;
             if (rule == null || !ctx.Known) return Array.Empty<SupplierMarket>();
-            var basePrice = ctx.Price!.RegionalProducerPriceIndex;
+            var basePrice = ctx.Good!.ProducerPrice;
             var cityIds = ctx.Manifest.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal).ToList();
 
             // Suppliers: exactly the cities that could make an eligible offer on supply grounds.

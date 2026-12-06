@@ -280,14 +280,10 @@ public class ScenarioTests
     public void Unknown_resource_excludes_every_offer()
     {
         var f = Fixture.GoldenBasic();
-        f.Manifest.Parameters.ResourcePrices.Clear();
+        f.Manifest.Parameters.Goods.Clear();
         var q = f.Quote();
         Assert.All(q.Offers, o => Q.AssertExcluded(o, ExcludedReason.UnknownResource));
         Assert.Null(q.SelectedOfferIndex);
-
-        f = Fixture.GoldenBasic();
-        f.Resources.Clear();
-        Assert.All(f.Quote().Offers, o => Q.AssertExcluded(o, ExcludedReason.UnknownResource));
     }
 
     [Fact]
