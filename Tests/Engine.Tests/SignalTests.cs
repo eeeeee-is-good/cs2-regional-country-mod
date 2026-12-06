@@ -37,7 +37,7 @@ public class SignalTests
         Assert.Equal((134.0, 134.0, SignalStatus.New), (b.Buy.Target!.Value, b.Buy.Applied!.Value, b.Buy.Status));
         Assert.Null(b.Sell.Target);                                       // Carford does not sell steel
         var a = Of(s, "city-a");
-        Assert.Equal(SignalStatus.NoTarget, a.Buy.Status);                // nothing reaches Ironvale
+        Assert.Equal((174.0, SignalStatus.New), (a.Buy.Target!.Value, a.Buy.Status)); // world steel through Carford's port: 128 + 12 + 34 by rail
         Assert.Equal(100, a.Sell.Applied);                                // a producer sells at the base price (no scarcity rule)
     }
 

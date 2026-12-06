@@ -165,7 +165,8 @@ namespace Regions.Mod
             snapshots.AddRange(closed.Where(c => published.ContainsKey(c.CityId))
                 .Select(c => c.ToSnapshot(published[c.CityId], published[c.CityId].Seq, clock.Day)));
 
-            var signals = SignalPlanner.Step(Storage.ReadSignals(), new RegionState(region, snapshots, clock.CommuterLoads), _engine);
+            var state = new RegionState(region, snapshots, clock.CommuterLoads);
+            var signals = SignalPlanner.Step(Storage.ReadSignals(), state, _engine);
             CitySignal? Signal(string city, string good) => signals.Signals.FirstOrDefault(s => s.CityId == city && s.ResourceId == good);
 
             // The loaded city: its import and export prices follow the region, within bounds, if switched on.
@@ -185,7 +186,8 @@ namespace Regions.Mod
 
             // The closed cities move on in the mod's estimates.
             foreach (var city in closed)
-                GoodsDynamics.Step(city, settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied);
+                GoodsDynamics.Step(city, settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied,
+                                   g => Sellable(_engine, state, city, g));
             var commuters = new SortedDictionary<string, double>(StringComparer.Ordinal);
             PeopleDynamics.Step(closed, region, (c, g) => Signal(c, g)?.Sell.Applied, commuters);
 
@@ -412,6 +414,15 @@ namespace Regions.Mod
                 .OrderBy(l => l.LinkId, StringComparer.Ordinal)
                 .Select(l => l.A.CityId == loaded ? l.B.CityId : l.A.CityId)
                 .Distinct().Where(closed.ContainsKey).Select(id => closed[id]).ToList();
+
+        /// <summary>Most of a good a city can sell per day: its own use plus what the region buys from it (and a little
+        /// headroom), unless exporting pays at least its usual price; null (no limit) when it does.</summary>
+        public static double? Sellable(LandedCostEngine engine, RegionState state, CityModel city, string good)
+        {
+            if (state.Snapshots.All(s => s.CityId != city.CityId) || state.Good(good) is not GoodDefinition definition) return null;
+            if (engine.ExportNetback(state, city.CityId, good) is double netback && netback >= definition.ProducerPrice) return null;
+            return (city.Use(good) + engine.Traffic(state).SalesOf(city.CityId, good)) * (1 + state.Manifest.Parameters.Economy.SalesHeadroom);
+        }
 
         /// <summary>A price kept within MaxPriceChange of the game's own price.</summary>
         public static double Bound(double price, double gamePrice, double maxChange) =>

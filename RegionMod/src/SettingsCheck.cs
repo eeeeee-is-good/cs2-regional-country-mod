@@ -62,6 +62,7 @@ namespace Regions.Mod
             Share("economy.exitUtilisation", e.ExitUtilisation);
             Share("economy.companyShrink", e.CompanyShrink);
             NonNegative("economy.initialSpaceRatio", e.InitialSpaceRatio);
+            NonNegative("economy.salesHeadroom", e.SalesHeadroom);
 
             var r = s.People;
             Share("people.initialEmploymentRate", r.InitialEmploymentRate);

@@ -373,15 +373,16 @@ function routePoints(destId) {
   const offer = bestOffer(destId);
   const dest = city(destId);
   if (!offer || !dest) return null;
-  if (offer.originKind === "World") { const a = worldAnchor(dest); return { pts: [a, dest], world: true }; }
-  let at = offer.originCityId;
+  if (offer.originKind === "World" && !offer.path.length) { const a = worldAnchor(dest); return { pts: [a, dest], world: true }; }
+  let at = offer.originKind === "World" ? offer.worldGatewayCityId : offer.originCityId;
   const pts = [city(at)];
   for (const id of offer.path) {
     const l = link(id); if (!l) return null;
     at = l.a === at ? l.b : l.a;
     pts.push(city(at));
   }
-  return pts.every(Boolean) ? { pts, world: false, links: offer.path } : null;
+  if (offer.originKind === "World" && pts[0]) pts.unshift(worldAnchor(pts[0]));
+  return pts.every(Boolean) ? { pts, world: offer.originKind === "World", links: offer.path } : null;
 }
 
 function hasSurplus(c) { const f = figs(c); return !!(f && f.output != null && f.output > 0 && (f.inputUse == null || f.output > f.inputUse)); }
@@ -409,7 +410,7 @@ function renderMap() {
   // world connections
   for (const c of model.cities.filter(c => c.worldGatewayKm != null)) {
     const a = worldAnchor(c);
-    const hot = route?.world && dest === c.id;
+    const hot = route?.world && route.pts[1]?.id === c.id;   // the port the goods come in through
     const wl = worldLoad(c.id), wb = busyOpacity(wl);
     if (wb) s += `<line x1="${c.x}" y1="${c.y}" x2="${a.x}" y2="${a.y}" stroke="#ff6b6b" stroke-width="10" stroke-opacity="${wb}" stroke-linecap="round"><title>World connection: ${fmt(wl.flow, 0)} a day of ${fmt(wl.capacity, 0)}, freight ×${fmt(wl.multiplier, 2)}</title></line>`;
     s += `<line x1="${c.x}" y1="${c.y}" x2="${a.x}" y2="${a.y}" stroke="${hot ? "#4fd1c5" : "#5d6f84"}" stroke-width="${hot ? 5 : 2}" stroke-dasharray="6 6" ${hot ? 'filter="url(#glow)"' : ""}/>`;
@@ -671,8 +672,10 @@ $("editor").addEventListener("click", e => {
 
 // ---------- results (rendered after every analysis) ----------
 function routeText(offer) {
-  if (offer.originKind === "World") return "World market by road";
+  if (offer.originKind === "World" && !offer.path.length) return "World market by road";
   if (!offer.path.length) return "";
+  if (offer.originKind === "World")
+    return `World market through ${cityName(offer.worldGatewayCityId)}'s port › ` + offer.path.map(id => { const l = link(id); return l ? `${l.mode} ${fmt(l.distanceKm, 0)} km` : id; }).join(" › ");
   return offer.path.map(id => { const l = link(id); return l ? `${l.mode} ${fmt(l.distanceKm, 0)} km` : id; }).join(" › ");
 }
 
@@ -734,7 +737,7 @@ function renderResults() {
     }
     if (!q.offers.length) h += `<p class="muted small">No other city reports ${esc(gName())}, and this city has no world connection.</p>`;
     q.offers.forEach((o, i) => {
-      const name = o.originKind === "World" ? "World market" : cityName(o.originCityId);
+      const name = o.originKind === "World" ? (o.path.length ? `World market via ${cityName(o.worldGatewayCityId)}` : "World market") : cityName(o.originCityId);
       h += `<div class="offer ${i === q.selectedOfferIndex ? "win" : ""} ${o.eligible ? "" : "out"}">
         <div class="top"><span class="name">${esc(name)}</span><span class="price">${o.eligible ? fmt(o.landedPrice) : "–"}</span></div>`;
       if (o.eligible) {
@@ -777,7 +780,7 @@ const BLOCKS = {
 const FIELD_LABELS = {
   id: "Id", name: "Name", producerPrice: "Producer price", worldPrice: "World price", modes: "Can travel by",
   priceSensitivity: "Household price sensitivity (0 = none)", good: "Makes", capacityPerCompany: "Capacity per company, per day",
-  jobsPerUnit: "Jobs per unit made, by people group", inputsPerUnit: "Goods used up per unit made (not simulated yet)",
+  jobsPerUnit: "Jobs per unit made, by people group", inputsPerUnit: "Goods used up per unit made",
   defaultPopulation: "Population in a city with no figures", mode: "Mode", fixedCost: "Fixed cost per link", costPerKm: "Cost per km",
   resourceId: "Good", adValoremPercent: "Percent of the world price", specificPerUnit: "Fixed amount per unit",
   premiumSlope: "Rise per 100% overload (share of price)", maxPremium: "Largest rise (share of price)",
@@ -799,7 +802,8 @@ const FIELD_LABELS = {
   maxCompanyShare: "Most of an industry's companies that leave per load", maxHouseholdShare: "Most of a people group that moves out per load",
   spreadDays: "Spread over the first days", demandBoostDays: "Days demand stays raised for an industry that grew",
   commuterLoad: "Room one commuter takes on a link (goods per day)",
-  capacityPerDay: "Goods per day before it gets crowded", alpha: "Extra freight at capacity (0.15 = 15%)",
+  capacityPerDay: "Goods per day before it gets crowded",
+  salesHeadroom: "Spare a city that cannot export keeps above its sales", alpha: "Extra freight at capacity (0.15 = 15%)",
   power: "How steeply it rises past capacity", maxMultiplier: "Most freight can grow (times normal)",
 };
 const humanize = k => FIELD_LABELS[k] || k.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());

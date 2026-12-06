@@ -75,6 +75,7 @@ namespace Regions.Mod
         public static CityModel FromSnapshot(CitySnapshot snapshot, ModelParameters settings)
         {
             var city = new CityModel { CityId = snapshot.CityId };
+            var reported = new Dictionary<string, double>(StringComparer.Ordinal);
             foreach (var obs in snapshot.Resources)
             {
                 if (obs.RealizedOutputPerGameDay is not double output || obs.InputUsePerGameDay is not double use) continue;
@@ -94,13 +95,17 @@ namespace Regions.Mod
                         Output = output,
                     };
                 }
-                var household = use * (1 - settings.Economy.BusinessShareOfUse);
-                city.Uses[obs.ResourceId] = new GoodUse
-                {
-                    Good = obs.ResourceId,
-                    BusinessUse = use * settings.Economy.BusinessShareOfUse,
-                    HouseholdBaseUse = household, InitialHouseholdUse = household, HouseholdUse = household,
-                };
+                reported[obs.ResourceId] = use;
+                city.Uses[obs.ResourceId] = new GoodUse { Good = obs.ResourceId };
+            }
+            // Of what the city reported using, its own industries' inputs come first; the rest is split between other
+            // businesses and households.
+            GoodsDynamics.UpdateChainUse(city, settings);
+            foreach (var use in city.Uses.Values)
+            {
+                var rest = Math.Max(0, (reported.TryGetValue(use.Good, out var r) ? r : 0) - use.ChainUse);
+                use.BusinessUse = rest * settings.Economy.BusinessShareOfUse;
+                use.HouseholdBaseUse = use.InitialHouseholdUse = use.HouseholdUse = rest * (1 - settings.Economy.BusinessShareOfUse);
             }
 
             if (snapshot.People.Count > 0)
@@ -139,7 +144,7 @@ namespace Regions.Mod
             }), StringComparer.Ordinal),
             Uses = new SortedDictionary<string, GoodUse>(Uses.ToDictionary(kv => kv.Key, kv => new GoodUse
             {
-                Good = kv.Value.Good, BusinessUse = kv.Value.BusinessUse, HouseholdBaseUse = kv.Value.HouseholdBaseUse,
+                Good = kv.Value.Good, BusinessUse = kv.Value.BusinessUse, ChainUse = kv.Value.ChainUse, HouseholdBaseUse = kv.Value.HouseholdBaseUse,
                 InitialHouseholdUse = kv.Value.InitialHouseholdUse, HouseholdUse = kv.Value.HouseholdUse, ReferencePrice = kv.Value.ReferencePrice,
             }), StringComparer.Ordinal),
             People = new SortedDictionary<string, GroupState>(People.ToDictionary(kv => kv.Key, kv => new GroupState

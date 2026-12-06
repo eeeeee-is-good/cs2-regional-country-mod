@@ -72,6 +72,9 @@ namespace Regions.Contracts
         public double CompanyShrink { get; set; } = 0.03;
         /// <summary>Industrial buildings at the start, as a multiple of the companies they hold. New companies need room.</summary>
         public double InitialSpaceRatio { get; set; } = 1.5;
+        /// <summary>A city that cannot export keeps this much spare above what it sells (0.1 = 10%), so small changes in
+        /// what its neighbours buy do not leave it short.</summary>
+        public double SalesHeadroom { get; set; } = 0.1;
     }
 
     /// <summary>

@@ -55,6 +55,27 @@ namespace Regions.Engine
             return Solve(state).Traffic;
         }
 
+        /// <summary>
+        /// What a city's exports of a good would fetch at its gate: the world price minus the cheapest freight (with
+        /// congestion) to any world connection in the region the good can use. null when no world connection can be reached.
+        /// </summary>
+        public double? ExportNetback(RegionState state, string cityId, string resourceId)
+        {
+            var ctx = Context(state, resourceId);
+            if (!ctx.Known) return null;
+            double? best = null;
+            foreach (var gw in ctx.Manifest.WorldGateways.OrderBy(g => g.CityId, StringComparer.Ordinal).ThenBy(g => g.EndpointKey, StringComparer.Ordinal))
+            {
+                if (!ctx.Good!.Modes.Contains(gw.Mode) || !ctx.Costs.TryGetValue(gw.Mode, out var cost)
+                    || !RouteGraph.EndpointCarries(ctx.Latest, gw.CityId, gw.EndpointKey, gw.Mode)) continue;
+                var toGate = gw.CityId == cityId ? 0 : ctx.RouteBetween(cityId, gw.CityId)?.Cost;
+                if (toGate is not double inland) continue;
+                var freight = inland + (cost.FixedCost + cost.CostPerKm * gw.DistanceKm) * ctx.Traffic.GatewayMultiplier(gw.CityId, gw.EndpointKey);
+                if (best == null || freight < best) best = freight;
+            }
+            return best == null ? (double?)null : ctx.Good!.WorldPrice - best.Value;
+        }
+
         private static readonly TransportMode[] AllModes =
             (TransportMode[])System.Enum.GetValues(typeof(TransportMode));
 
@@ -108,9 +129,8 @@ namespace Regions.Engine
                 offers.Add(CityOffer(ctx, dest, snapshot.CityId, obs));
             }
 
-            // One offer per world connection of the destination, ordered by endpoint key.
-            foreach (var gw in ctx.GatewaysOf(dest))
-                offers.Add(WorldOffer(ctx, gw));
+            // World goods: through the destination's own world connections, then through any other city's it can reach.
+            offers.AddRange(ctx.WorldOffers(dest));
 
             int? selected = null;
             for (var i = 0; i < offers.Count; i++)
@@ -145,9 +165,10 @@ namespace Regions.Engine
         }
 
         // World offers: UnknownResource, then NoWorldGateway (connection or mode cost missing), then ModeIncompatible.
-        internal static Offer WorldOffer(QuoteContext ctx, WorldGateway gw)
+        // Through another city's connection, the goods also pay freight (and congestion) inland along the cheapest route.
+        internal static Offer WorldOffer(QuoteContext ctx, WorldGateway gw, Route? inland = null)
         {
-            var offer = new Offer { OriginKind = OriginKind.World, WorldGatewayEndpointKey = gw.EndpointKey };
+            var offer = new Offer { OriginKind = OriginKind.World, WorldGatewayEndpointKey = gw.EndpointKey, WorldGatewayCityId = gw.CityId };
 
             if (!ctx.Known) return Exclude(offer, ExcludedReason.UnknownResource);
             if (!ctx.Costs.TryGetValue(gw.Mode, out var cost) || !RouteGraph.EndpointCarries(ctx.Latest, gw.CityId, gw.EndpointKey, gw.Mode))
@@ -158,9 +179,17 @@ namespace Regions.Engine
             if (!Num.IsFinite(freight))
                 throw new RegionStateException(new[] { $"worldGateways[{gw.CityId}/{gw.EndpointKey}]: freight cost overflows" });
             var congestion = freight * (ctx.Traffic.GatewayMultiplier(gw.CityId, gw.EndpointKey) - 1);
+            if (inland != null)
+            {
+                offer.Path = inland.LinkIds.ToList();
+                freight += inland.BaseCost;
+                congestion += inland.Congestion;
+            }
             var world = ctx.Good.WorldPrice;
             // World goods pay customs; regional scarcity never applies to them.
-            return Price(offer, world, scarcity: 0, freight, congestion, tariff: ctx.TariffFor(world));
+            var priced = Price(offer, world, scarcity: 0, freight, congestion, tariff: ctx.TariffFor(world));
+            if (inland != null) priced.Path = inland.LinkIds.ToList();
+            return priced;
         }
 
         private static Offer Price(Offer offer, double producerPrice, double scarcity, double freight, double congestion, double tariff)
@@ -250,6 +279,22 @@ namespace Regions.Engine
             Manifest.WorldGateways
                 .Where(g => string.Equals(g.CityId, cityId, StringComparison.Ordinal))
                 .OrderBy(g => g.EndpointKey, StringComparer.Ordinal);
+
+        /// <summary>World offers for a city: through each of its own world connections (listed even when unusable, with
+        /// the reason), then through each other city's connection it can reach.</summary>
+        public List<Offer> WorldOffers(string dest)
+        {
+            var offers = GatewaysOf(dest).Select(g => LandedCostEngine.WorldOffer(this, g)).ToList();
+            foreach (var gw in Manifest.WorldGateways.Where(g => !string.Equals(g.CityId, dest, StringComparison.Ordinal))
+                         .OrderBy(g => g.CityId, StringComparer.Ordinal).ThenBy(g => g.EndpointKey, StringComparer.Ordinal))
+            {
+                var inland = RouteBetween(gw.CityId, dest);
+                if (inland == null) continue;
+                var offer = LandedCostEngine.WorldOffer(this, gw, inland);
+                if (offer.Eligible) offers.Add(offer);
+            }
+            return offers;
+        }
 
         public double TariffFor(double worldPrice) => Tariff == null ? 0 : PolicyEvaluator.TariffPerUnit(Tariff, worldPrice);
 

@@ -32,6 +32,8 @@ namespace Regions.Engine
     {
         public string? FromCityId { get; set; }
         public string? WorldGatewayEndpointKey { get; set; }
+        /// <summary>The city whose world connection the goods come through.</summary>
+        public string? WorldGatewayCityId { get; set; }
         public double Share { get; set; }
     }
 
@@ -44,12 +46,15 @@ namespace Regions.Engine
         public SortedDictionary<string, GatewayLoad> Gateways { get; } = new SortedDictionary<string, GatewayLoad>(StringComparer.Ordinal);
         /// <summary>By "cityId/good": the shares add up to 1 for a city that buys.</summary>
         public SortedDictionary<string, List<SourceShare>> Sources { get; } = new SortedDictionary<string, List<SourceShare>>(StringComparer.Ordinal);
+        /// <summary>By "cityId/good": what other cities in the region buy from this city per day.</summary>
+        public SortedDictionary<string, double> RegionalSales { get; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
 
         public double LinkMultiplier(string linkId) => Links.TryGetValue(linkId, out var l) ? l.Multiplier : 1;
         public double GatewayMultiplier(string cityId, string endpointKey) =>
             Gateways.TryGetValue(cityId + "/" + endpointKey, out var g) ? g.Multiplier : 1;
         public IReadOnlyList<SourceShare> SourcesOf(string cityId, string good) =>
             Sources.TryGetValue(cityId + "/" + good, out var s) ? s : (IReadOnlyList<SourceShare>)Array.Empty<SourceShare>();
+        public double SalesOf(string cityId, string good) => RegionalSales.TryGetValue(cityId + "/" + good, out var s) ? s : 0;
     }
 
     /// <summary>
@@ -113,9 +118,9 @@ namespace Regions.Engine
                         var (offers, selected) = LandedCostEngine.BuildOffers(ctx, city);
                         if (selected is not int i) continue;
                         var o = offers[i];
-                        if (o.OriginKind == OriginKind.City) foreach (var id in o.Path) linkFlow[id] += need;
-                        else gatewayFlow[city + "/" + o.WorldGatewayEndpointKey] += need;
-                        chosen[city + "/" + good] = o.OriginKind == OriginKind.City ? "city:" + o.OriginCityId : "world:" + o.WorldGatewayEndpointKey;
+                        foreach (var id in o.Path) linkFlow[id] += need;
+                        if (o.OriginKind == OriginKind.World) gatewayFlow[o.WorldGatewayCityId + "/" + o.WorldGatewayEndpointKey] += need;
+                        chosen[city + "/" + good] = o.OriginKind == OriginKind.City ? "city:" + o.OriginCityId : "world:" + o.WorldGatewayCityId + "/" + o.WorldGatewayEndpointKey;
                     }
                 }
 
@@ -146,9 +151,25 @@ namespace Regions.Engine
                 traffic.Sources[kv.Key] = kv.Value.Where(s => s.Value > 1e-9).Select(s => new SourceShare
                 {
                     FromCityId = s.Key.StartsWith("city:", StringComparison.Ordinal) ? s.Key.Substring(5) : null,
-                    WorldGatewayEndpointKey = s.Key.StartsWith("world:", StringComparison.Ordinal) ? s.Key.Substring(6) : null,
+                    WorldGatewayCityId = s.Key.StartsWith("world:", StringComparison.Ordinal) ? s.Key.Substring(6, s.Key.IndexOf('/', 6) - 6) : null,
+                    WorldGatewayEndpointKey = s.Key.StartsWith("world:", StringComparison.Ordinal) ? s.Key.Substring(s.Key.IndexOf('/', 6) + 1) : null,
                     Share = s.Value / total,
                 }).ToList();
+            }
+
+            // What each city sells to the others: every buyer's need, split over its sources.
+            var latest = state.Snapshots.ToDictionary(s => s.CityId, StringComparer.Ordinal);
+            foreach (var kv in traffic.Sources)
+            {
+                var slash = kv.Key.LastIndexOf('/');
+                var (buyer, good) = (kv.Key.Substring(0, slash), kv.Key.Substring(slash + 1));
+                var obs = latest.TryGetValue(buyer, out var snap) ? snap.Resources.FirstOrDefault(r => r.ResourceId == good) : null;
+                if (obs == null || !(DemandRule.Deficit(obs) is double need) || need <= 0) continue;
+                foreach (var share in kv.Value.Where(s => s.FromCityId != null))
+                {
+                    var key = share.FromCityId + "/" + good;
+                    traffic.RegionalSales[key] = (traffic.RegionalSales.TryGetValue(key, out var v) ? v : 0) + share.Share * need;
+                }
             }
             return traffic;
         }
