@@ -1,0 +1,120 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Regions.Contracts;
+
+namespace Regions.Simulator
+{
+    /// <summary>One group of people in one city (settings: PeopleGroups).</summary>
+    public sealed class GroupState
+    {
+        public string GroupId { get; set; } = "";
+        public double Population { get; set; }
+        /// <summary>Jobs not tied to the simulated industries (services and so on); fixed.</summary>
+        public double OtherJobs { get; set; }
+        // Results of the last period
+        public double Jobs { get; set; }
+        public double Employed { get; set; }
+        public double Unemployed { get; set; }
+        public double Vacancies { get; set; }
+    }
+
+    /// <summary>
+    /// One city as groups with numbers: its industries, what it uses of each good, and (when people are simulated) its
+    /// people, homes and the flows in and out. Never individual buildings, companies or people.
+    /// </summary>
+    public sealed class CityModel
+    {
+        public string CityId { get; set; } = "";
+        /// <summary>By industry id.</summary>
+        public SortedDictionary<string, IndustryState> Industries { get; } = new SortedDictionary<string, IndustryState>(StringComparer.Ordinal);
+        /// <summary>By good id.</summary>
+        public SortedDictionary<string, GoodUse> Uses { get; } = new SortedDictionary<string, GoodUse>(StringComparer.Ordinal);
+        /// <summary>By group id. Empty when people are not simulated.</summary>
+        public SortedDictionary<string, GroupState> People { get; } = new SortedDictionary<string, GroupState>(StringComparer.Ordinal);
+
+        /// <summary>Homes, in people. Never grows by itself.</summary>
+        public double Housing { get; set; }
+        public double CommutersOut { get; set; }
+        public double CommutersIn { get; set; }
+        // Cumulative flows: moves between cities cancel across the region; only flows abroad change the total.
+        public double InternalArrivals { get; set; }
+        public double InternalDepartures { get; set; }
+        public double InternationalArrivals { get; set; }
+        public double InternationalDepartures { get; set; }
+        /// <summary>Spending power at the start; household use is scaled by current / initial.</summary>
+        public double InitialSpending { get; set; }
+
+        public IEnumerable<string> Goods => Industries.Values.Select(i => i.Good).Concat(Uses.Keys).Distinct().OrderBy(g => g, StringComparer.Ordinal);
+        public double Output(string good) => Industries.Values.Where(i => i.Good == good).Sum(i => i.Output);
+        public double Capacity(string good) => Industries.Values.Where(i => i.Good == good).Sum(i => i.Capacity);
+        public double Companies(string good) => Industries.Values.Where(i => i.Good == good).Sum(i => i.Companies);
+        public double Use(string good) => Uses.TryGetValue(good, out var u) ? u.Total : 0;
+
+        public double TotalPopulation => People.Values.Sum(p => p.Population);
+        public double UnemploymentRate => TotalPopulation > 0 ? People.Values.Sum(p => p.Unemployed) / TotalPopulation : 0;
+        public double FreeHousing => Math.Max(0, Housing - TotalPopulation);
+        public double Vacancies => People.Values.Sum(p => p.Vacancies);
+
+        /// <summary>
+        /// Builds a city from what it reported. For each good: the industry that makes it (from the settings; one per
+        /// good is assumed, or an unnamed one if none is defined) gets the reported companies and capacity, and the
+        /// reported use is split into business use and household use (Economy.BusinessShareOfUse). A city whose output or
+        /// use of a good is unknown does not take part in that good.
+        /// </summary>
+        public static CityModel FromSnapshot(CitySnapshot snapshot, ModelParameters settings)
+        {
+            var city = new CityModel { CityId = snapshot.CityId };
+            foreach (var obs in snapshot.Resources)
+            {
+                if (obs.RealizedOutputPerGameDay is not double output || obs.InputUsePerGameDay is not double use) continue;
+                var capacity = obs.CapacityEstimatePerGameDay ?? output;
+                var industry = settings.Industries.FirstOrDefault(i => i.Good == obs.ResourceId);
+                if (capacity > 0 || output > 0)
+                {
+                    var perCompany = industry?.CapacityPerCompany > 0 ? industry.CapacityPerCompany : Math.Max(capacity, 1);
+                    var companies = obs.ProducerCompanyCount is int n && n > 0 ? n : capacity / perCompany;
+                    city.Industries[industry?.Id ?? obs.ResourceId + "-producers"] = new IndustryState
+                    {
+                        IndustryId = industry?.Id ?? obs.ResourceId + "-producers",
+                        Good = obs.ResourceId,
+                        Companies = companies,
+                        CapacityPerCompany = companies > 0 ? capacity / companies : perCompany,
+                        BaseOutput = output,
+                        Output = output,
+                    };
+                }
+                var household = use * (1 - settings.Economy.BusinessShareOfUse);
+                city.Uses[obs.ResourceId] = new GoodUse
+                {
+                    Good = obs.ResourceId,
+                    BusinessUse = use * settings.Economy.BusinessShareOfUse,
+                    HouseholdBaseUse = household, InitialHouseholdUse = household, HouseholdUse = household,
+                };
+            }
+            return city;
+        }
+
+        /// <summary>The city's figures as the mod would report them on save (seq + 1, one more game day).</summary>
+        public CitySnapshot Republish(CitySnapshot previous)
+        {
+            return new CitySnapshot
+            {
+                Version = previous.Version, CityId = previous.CityId, Seq = previous.Seq + 1, GameDays = previous.GameDays + 1,
+                OutsideConnections = previous.OutsideConnections.ToList(),
+                Resources = previous.Resources.Select(r =>
+                {
+                    if (!Uses.ContainsKey(r.ResourceId) && !Industries.Values.Any(i => i.Good == r.ResourceId)) return r;
+                    return new ResourceObservation
+                    {
+                        ResourceId = r.ResourceId,
+                        RealizedOutputPerGameDay = Output(r.ResourceId),
+                        InputUsePerGameDay = Use(r.ResourceId),
+                        CapacityEstimatePerGameDay = r.CapacityEstimatePerGameDay == null ? (double?)null : Capacity(r.ResourceId),
+                        ProducerCompanyCount = r.ProducerCompanyCount == null ? (int?)null : (int)Math.Round(Companies(r.ResourceId)),
+                    };
+                }).ToList(),
+            };
+        }
+    }
+}

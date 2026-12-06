@@ -17,7 +17,7 @@ namespace Regions.Engine
             var m = state.Manifest;
 
             if (m.Cities == null || m.Links == null || m.WorldGateways == null || m.Parameters == null
-                || m.Parameters.ModeCosts == null || m.Parameters.ResourcePrices == null || m.Parameters.ImportTariffs == null)
+                || m.Parameters.ModeCosts == null || m.Parameters.Goods == null || m.Parameters.ImportTariffs == null || m.Parameters.Prices == null)
             {
                 p.Add("manifest: a required list or object is null");
                 return p;
@@ -61,12 +61,15 @@ namespace Regions.Engine
             }
 
             var priceIds = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var r in m.Parameters.ResourcePrices)
+            foreach (var g in m.Parameters.Goods)
             {
-                if (!priceIds.Add(r.ResourceId)) p.Add($"resourcePrices[{r.ResourceId}]: duplicate");
-                if (!Num.IsFiniteNonNegative(r.RegionalProducerPriceIndex)) p.Add($"resourcePrices[{r.ResourceId}]: regionalProducerPriceIndex must be finite and >= 0");
-                if (!Num.IsFiniteNonNegative(r.WorldProducerPriceIndex)) p.Add($"resourcePrices[{r.ResourceId}]: worldProducerPriceIndex must be finite and >= 0");
+                if (string.IsNullOrEmpty(g.Id)) p.Add("goods: empty id");
+                else if (!priceIds.Add(g.Id)) p.Add($"goods[{g.Id}]: duplicate");
+                if (!Num.IsFiniteNonNegative(g.ProducerPrice)) p.Add($"goods[{g.Id}]: producerPrice must be finite and >= 0");
+                if (!Num.IsFiniteNonNegative(g.WorldPrice)) p.Add($"goods[{g.Id}]: worldPrice must be finite and >= 0");
+                if (g.Modes == null) p.Add($"goods[{g.Id}]: modes is null");
             }
+            if (!Num.IsFiniteNonNegative(m.Parameters.Prices.MaxStepFraction)) p.Add("prices.maxStepFraction must be finite and >= 0");
 
             var tariffResources = new HashSet<string>(StringComparer.Ordinal);
             foreach (var t in m.Parameters.ImportTariffs)
@@ -102,10 +105,6 @@ namespace Regions.Engine
                 foreach (var oc in s.OutsideConnections)
                     if (!ocKeys.Add(oc.EndpointKey)) p.Add($"snapshots[{id}].outsideConnections[{oc.EndpointKey}]: duplicate endpointKey");
             }
-
-            var defIds = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var d in state.Resources)
-                if (!defIds.Add(d.ResourceId)) p.Add($"resources[{d.ResourceId}]: duplicate definition");
 
             return p;
         }

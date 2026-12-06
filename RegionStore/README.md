@@ -23,7 +23,7 @@ A region is one folder of plain JSON files, outside any save (`RegionFolder.cs`)
 var folder = RegionFolder.Create(path, manifest);      // or RegionFolder.Open(path)
 folder.WriteCity(snapshot);                             // when a city is saved
 var state = folder.LoadState();                         // region + latest city figures, for the engine
-var next = folder.AdvancePeriod(new SignalRule(), active: loadedCities);
+var next = folder.AdvancePeriod(active: loadedCities);
 ```
 
 The project targets net8.0 because it uses System.Text.Json, which is not yet verified to load inside the game (V-03 in [docs/GAME_HOOKS.md](../docs/GAME_HOOKS.md)). The mod will need it in plan step 4.

@@ -48,23 +48,23 @@ public class SimulationTests
         // G01: Carford has no regional supplier and imports at 140 (128 + 12 freight).
         var sim = Sim("G01");
         sim.Run(5);
-        var useBefore = sim.GoodsOf("carford").TotalUse;
-        var price = sim.Scenario.Manifest.Parameters.ResourcePrices.Single();
-        price.WorldProducerPriceIndex = 128 * 1.5;                     // +50%: target 204
+        var useBefore = sim.City("carford").Use("Steel");
+        var price = sim.Settings.Goods.Single();
+        price.WorldPrice = 128 * 1.5;                     // +50%: target 204
         sim.Run(40);
         var series = BuyApplied(sim, "carford");
         AssertStepsAtMost(series, 2);                                  // 2% of the producer price (100) per period
         Assert.Equal(204, series[^1], 9);                              // reached: 64 up in 32 periods
-        Assert.True(sim.GoodsOf("carford").TotalUse < useBefore);      // consumers buy less at the higher price
-        var useDuringShock = sim.GoodsOf("carford").TotalUse;
+        Assert.True(sim.City("carford").Use("Steel") < useBefore);      // consumers buy less at the higher price
+        var useDuringShock = sim.City("carford").Use("Steel");
 
-        price.WorldProducerPriceIndex = 128;
+        price.WorldPrice = 128;
         sim.Run(40);
         series = BuyApplied(sim, "carford");
         AssertStepsAtMost(series, 2);
         Assert.Equal(140, series[^1], 9);
-        Assert.True(sim.GoodsOf("carford").TotalUse > useDuringShock);
-        Assert.InRange(sim.GoodsOf("carford").TotalUse, useBefore * 0.995, useBefore + 1e-9); // and come back (gradually, by design)
+        Assert.True(sim.City("carford").Use("Steel") > useDuringShock);
+        Assert.InRange(sim.City("carford").Use("Steel"), useBefore * 0.995, useBefore + 1e-9); // and come back (gradually, by design)
     }
 
     [Fact]
@@ -75,8 +75,8 @@ public class SimulationTests
         sim.Run(10);
         Assert.Equal(134, BuyApplied(sim, "carford")[^1], 6);
 
-        var mill = sim.GoodsOf("ironvale");
-        mill.Capacity = 850;                                           // a fire: 30% of capacity lost
+        var mill = sim.Industry("ironvale");
+        mill.Companies = 850 / mill.CapacityPerCompany;                // a fire: 30% of capacity lost
         mill.BaseOutput = 850;
         sim.Run(40);
         var series = BuyApplied(sim, "carford");
@@ -91,18 +91,18 @@ public class SimulationTests
     {
         var sim = Sim("G03");                                           // overloaded at the ceiling (140) to start
         sim.Run(10);
-        var carford = sim.GoodsOf("carford");
-        var normal = carford.BaseConsumerUse;
-        carford.IndustrialUse *= 0.4;                                   // demand falls 60% (industrial part)
-        carford.BaseConsumerUse *= 0.4;
+        var carford = sim.City("carford").Uses["Steel"];
+        var normal = carford.HouseholdBaseUse;
+        carford.BusinessUse *= 0.4;                                     // demand falls 60% (businesses and households)
+        carford.HouseholdBaseUse *= 0.4;
         sim.Run(40);
         var low = BuyApplied(sim, "carford")[^1];
         Assert.True(low < 140, $"price stayed at {low}");
         Assert.True(low >= 134 - 1e-9);                                 // never below an unpressured mill
-        Assert.True(sim.GoodsOf("ironvale").Output > 0);
+        Assert.True(sim.City("ironvale").Output("Steel") > 0);
 
-        carford.IndustrialUse /= 0.4;
-        carford.BaseConsumerUse = normal;
+        carford.BusinessUse /= 0.4;
+        carford.HouseholdBaseUse = normal;
         sim.Run(40);
         Assert.Equal(140, BuyApplied(sim, "carford")[^1], 6);           // recovers to the ceiling
     }
@@ -120,7 +120,7 @@ public class SimulationTests
         var appliedWhenLeft = sim.History[^1].Of("carford").BuyApplied!.Value;
 
         sim.Frozen.Add("carford");
-        sim.Scenario.Manifest.Parameters.ResourcePrices.Single().WorldProducerPriceIndex = 128 * 1.2;
+        sim.Settings.Goods.Single().WorldPrice = 128 * 1.2;
         sim.Run(30);
         Assert.All(sim.History.Skip(5), r => Assert.Equal(appliedWhenLeft, r.Of("carford").BuyApplied));
         Assert.All(sim.History.Skip(5), r => Assert.True(r.Of("carford").Frozen));
@@ -143,7 +143,7 @@ public class SimulationTests
         var s = Scenarios.Build("G03");
         s.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
         var before = new LandedCostEngine().Markets(s.ToState(), "Steel").Single().Buyers.Single().Demand;
-        s.Manifest.Parameters.ResourcePrices.Single().WorldProducerPriceIndex = 1000;
+        s.Manifest.Parameters.Goods.Single().WorldPrice = 1000;
         var after = new LandedCostEngine().Markets(s.ToState(), "Steel").Single().Buyers.Single().Demand;
         Assert.Equal(before, after);
     }
@@ -180,7 +180,7 @@ public class SimulationTests
                 Assert.True(p == null || (double.IsFinite(p.Value) && p.Value >= 0), $"seed {seed}: price {p}");
         }
 
-        foreach (var city in sim.Goods.Values.Select(g => g.CityId).Distinct())
+        foreach (var city in sim.Cities.Values.Where(c => c.Uses.Count > 0).Select(c => c.CityId))
         {
             var series = BuyApplied(sim, city).Where(double.IsFinite).ToArray();
             if (series.Length < 60) continue;

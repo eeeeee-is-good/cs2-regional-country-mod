@@ -6,7 +6,7 @@ using Regions.Engine;
 
 namespace Regions.Simulator
 {
-    /// <summary>One city and resource after a period.</summary>
+    /// <summary>One city and good after a period.</summary>
     public sealed class CityPeriod
     {
         public string CityId { get; set; } = "";
@@ -19,7 +19,8 @@ namespace Regions.Simulator
         public double Output { get; set; }
         public double Use { get; set; }
         public double Capacity { get; set; }
-        // Phase 4 (null without people)
+        public double Companies { get; set; }
+        // null without people
         public double? Population { get; set; }
         public double? UnemploymentRate { get; set; }
         public double? Vacancies { get; set; }
@@ -32,72 +33,48 @@ namespace Regions.Simulator
         public int Period { get; set; }
         /// <summary>Sorted by (CityId, ResourceId).</summary>
         public List<CityPeriod> Cities { get; set; } = new List<CityPeriod>();
-        public CityPeriod Of(string city, string resource = "Steel") => Cities.Single(c => c.CityId == city && c.ResourceId == resource);
+        public CityPeriod Of(string city, string resource = RegionDefaults.Steel) => Cities.Single(c => c.CityId == city && c.ResourceId == resource);
     }
 
     /// <summary>
-    /// The synthetic test bench (docs/archive/ECONOMIC_MODEL_PLAN.md §5). Each period:
-    ///   1. the real engine quotes every city (targets) and SignalPlanner moves applied prices (Phase 1);
-    ///   2. each active synthetic city reacts to its applied prices (GoodsDynamics, and People in Phase 4);
-    ///   3. it publishes a new snapshot, exactly as the game exporter would.
-    /// The engine never knows the snapshots are synthetic. Frozen cities neither react nor publish (unloaded).
-    /// Deterministic: no randomness, fixed order.
+    /// The synthetic test bench. Each period:
+    ///   1. the real engine quotes every city (targets) and SignalPlanner moves the applied prices;
+    ///   2. each active city reacts to its applied prices (GoodsDynamics, then PeopleDynamics when people are attached);
+    ///   3. it publishes a new snapshot, exactly as the mod would on save.
+    /// The engine never knows the snapshots are synthetic. Frozen cities neither react nor publish (closed).
+    /// Every number comes from the region's settings. Deterministic: no randomness, fixed order.
     /// </summary>
     public sealed class RegionSimulation
     {
         private readonly LandedCostEngine _engine = new LandedCostEngine();
 
-        private RegionSimulation(RegionScenario scenario, GoodsRule goodsRule, SignalRule signalRule)
-        {
-            Scenario = scenario;
-            GoodsRule = goodsRule;
-            SignalRule = signalRule;
-        }
+        private RegionSimulation(RegionScenario scenario) => Scenario = scenario;
 
         public RegionScenario Scenario { get; }
-        public GoodsRule GoodsRule { get; }
-        public SignalRule SignalRule { get; }
-        /// <summary>Synthetic goods state per (city, resource), sorted.</summary>
-        public SortedDictionary<string, CityGoods> Goods { get; } = new SortedDictionary<string, CityGoods>(StringComparer.Ordinal);
-        /// <summary>Unloaded cities: they do not react or publish, and their applied prices are frozen.</summary>
+        public ModelParameters Settings => Scenario.Manifest.Parameters;
+        /// <summary>Each city's grouped state, by city id.</summary>
+        public SortedDictionary<string, CityModel> Cities { get; } = new SortedDictionary<string, CityModel>(StringComparer.Ordinal);
+        /// <summary>Closed cities: they do not react or publish, and their applied prices are frozen.</summary>
         public HashSet<string> Frozen { get; } = new HashSet<string>(StringComparer.Ordinal);
         public SignalState? Signals { get; private set; }
         public List<PeriodRecord> History { get; } = new List<PeriodRecord>();
-        /// <summary>Phase 4 synthetic people per city (empty unless PeopleDynamics.Attach was called).</summary>
-        public SortedDictionary<string, CityPeople> People { get; } = new SortedDictionary<string, CityPeople>(StringComparer.Ordinal);
-        public PeopleRule? PeopleRule { get; set; }
-        /// <summary>Phase 4 hook: called once per period after goods react, before publishing.</summary>
-        public Action<RegionSimulation, int>? AfterGoods { get; set; }
+        public bool PeopleAttached => Cities.Values.Any(c => c.People.Count > 0);
 
-        /// <summary>
-        /// Builds the synthetic economy from a scenario's latest snapshots. Each measured resource becomes a CityGoods:
-        /// capacity = its capacity estimate (or its output when unknown), and its use is split into a price-sensitive
-        /// consumer part and an industrial part (<paramref name="industrialShare"/>).
-        /// </summary>
-        public static RegionSimulation From(RegionScenario scenario, GoodsRule? goods = null, SignalRule? signals = null,
-                                            double industrialShare = 0.5, DemandClass consumerClass = DemandClass.Discretionary)
+        /// <summary>Builds every city from its latest snapshot (CityModel.FromSnapshot).</summary>
+        public static RegionSimulation From(RegionScenario scenario)
         {
-            var sim = new RegionSimulation(scenario, goods ?? new GoodsRule(), signals ?? new SignalRule());
+            var sim = new RegionSimulation(scenario);
             foreach (var snapshot in scenario.LatestSnapshots)
-                foreach (var obs in snapshot.Resources)
-                {
-                    if (obs.RealizedOutputPerGameDay is not double output || obs.InputUsePerGameDay is not double use) continue;
-                    sim.Goods[Key(snapshot.CityId, obs.ResourceId)] = new CityGoods
-                    {
-                        CityId = snapshot.CityId, ResourceId = obs.ResourceId,
-                        Capacity = obs.CapacityEstimatePerGameDay ?? output, BaseOutput = output, Output = output,
-                        IndustrialUse = use * industrialShare,
-                        BaseConsumerUse = use * (1 - industrialShare), ConsumerUse = use * (1 - industrialShare),
-                        InitialConsumerUse = use * (1 - industrialShare),
-                        ConsumerClass = consumerClass,
-                    };
-                }
+                sim.Cities[snapshot.CityId] = CityModel.FromSnapshot(snapshot, scenario.Manifest.Parameters);
+            foreach (var city in scenario.Manifest.Cities.Where(c => !sim.Cities.ContainsKey(c.CityId)))
+                sim.Cities[city.CityId] = new CityModel { CityId = city.CityId };
             return sim;
         }
 
-        public static string Key(string city, string resource) => city + "\u0000" + resource;
+        public CityModel City(string city) => Cities[city];
 
-        public CityGoods GoodsOf(string city, string resource = "Steel") => Goods[Key(city, resource)];
+        /// <summary>The industry making <paramref name="good"/> in <paramref name="city"/>.</summary>
+        public IndustryState Industry(string city, string good = RegionDefaults.Steel) => Cities[city].Industries.Values.Single(i => i.Good == good);
 
         public void Run(int periods)
         {
@@ -106,65 +83,43 @@ namespace Regions.Simulator
 
         public PeriodRecord Step()
         {
-            var cities = Scenario.Manifest.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal).ToList();
-            var active = new HashSet<string>(cities.Where(c => !Frozen.Contains(c)), StringComparer.Ordinal);
-            Signals = SignalPlanner.Step(Signals, Scenario.ToState(), _engine, SignalRule, active);
+            var ids = Scenario.Manifest.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            var active = new HashSet<string>(ids.Where(c => !Frozen.Contains(c)), StringComparer.Ordinal);
+            Signals = SignalPlanner.Step(Signals, Scenario.ToState(), _engine, active);
 
-            foreach (var g in Goods.Values)
+            foreach (var city in Cities.Values.Where(c => active.Contains(c.CityId)))
+                GoodsDynamics.Step(city, Settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied);
+
+            if (PeopleAttached) PeopleDynamics.Step(this, active);
+
+            foreach (var id in ids.Where(active.Contains))
             {
-                if (!active.Contains(g.CityId)) continue;
-                var s = Signal(g.CityId, g.ResourceId);
-                var basePrice = Scenario.Manifest.Parameters.ResourcePrices.FirstOrDefault(p => p.ResourceId == g.ResourceId)?.RegionalProducerPriceIndex ?? 0;
-                g.Step(s?.Buy.Applied, s?.Sell.Applied, basePrice, GoodsRule);
+                var previous = Scenario.LatestSnapshots.FirstOrDefault(s => s.CityId == id);
+                if (previous != null) Scenario.Publish(Cities[id].Republish(previous));
             }
-
-            if (People.Count > 0) PeopleDynamics.Step(this, active);
-            AfterGoods?.Invoke(this, Signals.Period);
-
-            foreach (var city in cities.Where(active.Contains)) Republish(city);
 
             var record = new PeriodRecord { Period = Signals.Period };
-            foreach (var g in Goods.Values)
-            {
-                var s = Signal(g.CityId, g.ResourceId);
-                record.Cities.Add(new CityPeriod
+            foreach (var city in Cities.Values)
+                foreach (var good in city.Goods)
                 {
-                    CityId = g.CityId, ResourceId = g.ResourceId, Frozen = !active.Contains(g.CityId),
-                    BuyTarget = s?.Buy.Target, BuyApplied = s?.Buy.Applied, SellTarget = s?.Sell.Target, SellApplied = s?.Sell.Applied,
-                    Output = g.Output, Use = g.TotalUse, Capacity = g.Capacity,
-                    Population = People.TryGetValue(g.CityId, out var p) ? p.TotalPopulation : (double?)null,
-                    UnemploymentRate = p?.UnemploymentRate, Vacancies = p?.Vacancies.Sum(),
-                    CommutersOut = p?.CommutersOut, CommutersIn = p?.CommutersIn,
-                });
-            }
+                    var s = Signal(city.CityId, good);
+                    record.Cities.Add(new CityPeriod
+                    {
+                        CityId = city.CityId, ResourceId = good, Frozen = !active.Contains(city.CityId),
+                        BuyTarget = s?.Buy.Target, BuyApplied = s?.Buy.Applied, SellTarget = s?.Sell.Target, SellApplied = s?.Sell.Applied,
+                        Output = city.Output(good), Use = city.Use(good), Capacity = city.Capacity(good), Companies = city.Companies(good),
+                        Population = city.People.Count > 0 ? city.TotalPopulation : (double?)null,
+                        UnemploymentRate = city.People.Count > 0 ? city.UnemploymentRate : (double?)null,
+                        Vacancies = city.People.Count > 0 ? city.Vacancies : (double?)null,
+                        CommutersOut = city.People.Count > 0 ? city.CommutersOut : (double?)null,
+                        CommutersIn = city.People.Count > 0 ? city.CommutersIn : (double?)null,
+                    });
+                }
             History.Add(record);
             return record;
         }
 
-        public CitySignal? Signal(string city, string resource = "Steel") =>
+        public CitySignal? Signal(string city, string resource = RegionDefaults.Steel) =>
             Signals?.Signals.FirstOrDefault(x => x.CityId == city && x.ResourceId == resource);
-
-        /// <summary>Publishes the city's next snapshot with its current synthetic figures (seq + 1, one more game day).</summary>
-        private void Republish(string city)
-        {
-            var prev = Scenario.LatestSnapshots.FirstOrDefault(s => s.CityId == city);
-            if (prev == null) return;
-            var next = new CitySnapshot
-            {
-                Version = prev.Version, CityId = prev.CityId, Seq = prev.Seq + 1, GameDays = prev.GameDays + 1,
-                OutsideConnections = prev.OutsideConnections.ToList(),
-                Resources = prev.Resources.Select(r =>
-                {
-                    if (!Goods.TryGetValue(Key(city, r.ResourceId), out var g)) return r;
-                    return new ResourceObservation
-                    {
-                        ResourceId = r.ResourceId, ProducerCompanyCount = r.ProducerCompanyCount,
-                        RealizedOutputPerGameDay = g.Output, InputUsePerGameDay = g.TotalUse,
-                        CapacityEstimatePerGameDay = r.CapacityEstimatePerGameDay == null ? (double?)null : g.Capacity,
-                    };
-                }).ToList(),
-            };
-            Scenario.Publish(next);
-        }
     }
 }

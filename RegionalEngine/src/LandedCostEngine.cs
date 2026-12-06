@@ -99,7 +99,7 @@ namespace Regions.Engine
 
             offer.Path = route.LinkIds.ToList();
             // Trade between the region's cities pays no customs. Scarcity raises the supplier's price.
-            return Price(offer, ctx.Price!.RegionalProducerPriceIndex, ctx.PremiumOf(origin), route.Cost, tariff: 0);
+            return Price(offer, ctx.Good!.ProducerPrice, ctx.PremiumOf(origin), route.Cost, tariff: 0);
         }
 
         // World offers: UnknownResource, then NoWorldGateway (connection or mode cost missing), then ModeIncompatible.
@@ -110,12 +110,12 @@ namespace Regions.Engine
             if (!ctx.Known) return Exclude(offer, ExcludedReason.UnknownResource);
             if (!ctx.Costs.TryGetValue(gw.Mode, out var cost) || !RouteGraph.EndpointCarries(ctx.Latest, gw.CityId, gw.EndpointKey, gw.Mode))
                 return Exclude(offer, ExcludedReason.NoWorldGateway);
-            if (!ctx.Resource!.AllowedFreightModes.Contains(gw.Mode)) return Exclude(offer, ExcludedReason.ModeIncompatible);
+            if (!ctx.Good!.Modes.Contains(gw.Mode)) return Exclude(offer, ExcludedReason.ModeIncompatible);
 
             var freight = cost.FixedCost + cost.CostPerKm * gw.DistanceKm;
             if (!Num.IsFinite(freight))
                 throw new RegionStateException(new[] { $"worldGateways[{gw.CityId}/{gw.EndpointKey}]: freight cost overflows" });
-            var world = ctx.Price!.WorldProducerPriceIndex;
+            var world = ctx.Good.WorldPrice;
             // World goods pay customs; regional scarcity never applies to them.
             return Price(offer, world, scarcity: 0, freight, tariff: ctx.TariffFor(world));
         }
@@ -162,8 +162,7 @@ namespace Regions.Engine
             Latest = state.Snapshots.ToDictionary(s => s.CityId, StringComparer.Ordinal);
             Graph = new RouteGraph(Manifest, Latest);
             Costs = Manifest.Parameters.ModeCosts.ToDictionary(c => c.Mode);
-            Resource = state.Resources.FirstOrDefault(r => string.Equals(r.ResourceId, resourceId, StringComparison.Ordinal));
-            Price = Manifest.Parameters.ResourcePrices.FirstOrDefault(r => string.Equals(r.ResourceId, resourceId, StringComparison.Ordinal));
+            Good = state.Good(resourceId);
             Tariff = PolicyEvaluator.TariffFor(Manifest, resourceId);
         }
 
@@ -182,12 +181,11 @@ namespace Regions.Engine
         public Dictionary<string, CitySnapshot> Latest { get; }
         public RouteGraph Graph { get; }
         public Dictionary<TransportMode, ModeCost> Costs { get; }
-        public ResourceDefinition? Resource { get; }
-        public ResourcePrice? Price { get; }
+        public GoodDefinition? Good { get; }
         public ImportTariff? Tariff { get; }
         public IReadOnlyList<SupplierMarket> Markets { get; private set; } = Array.Empty<SupplierMarket>();
 
-        public bool Known => Resource != null && Price != null;
+        public bool Known => Good != null;
 
         public ResourceObservation? Observation(CitySnapshot snapshot) =>
             snapshot.Resources.FirstOrDefault(r => string.Equals(r.ResourceId, ResourceId, StringComparison.Ordinal));
@@ -195,9 +193,9 @@ namespace Regions.Engine
         /// <summary>Cheapest route in a mode the good can use (cached). null when none or the good is unknown.</summary>
         public Route? RouteBetween(string from, string to)
         {
-            if (Resource == null) return null;
+            if (Good == null) return null;
             var key = from + "\u0000" + to;
-            if (!_routes.TryGetValue(key, out var route)) _routes[key] = route = Graph.Cheapest(from, to, Resource.AllowedFreightModes);
+            if (!_routes.TryGetValue(key, out var route)) _routes[key] = route = Graph.Cheapest(from, to, Good.Modes);
             return route;
         }
 

@@ -73,15 +73,25 @@
   .freeze-list label { display: flex; gap: 5px; align-items: center; font-size: 12px; }
   .shock { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
   .stale-run { color: var(--warn); font-size: 12px; margin: 6px 0; }
+  .set-block { border-top: 1px solid var(--line); padding: 8px 0 4px; }
+  .set-block > h4 { margin: 0 0 4px; font-size: 13px; }
+  .set-help { font-size: 11px; color: var(--muted); margin: 0 0 4px; }
+  .set-item { background: #121c27; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
+  .set-item summary { color: var(--text); }
+  .set-row { display: grid; grid-template-columns: 1fr 110px 24px; gap: 6px; align-items: center; margin: 3px 0; font-size: 12px; }
+  .set-row input, .set-row select { width: 100%; padding: 3px 6px; }
+  .set-modes { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; margin: 3px 0; }
+  .mini { padding: 2px 8px; font-size: 12px; }
 </style>
 </head>
 <body>
 <header>
   <div>
     <h1>Regions Sandbox</h1>
-    <div class="sub">Steel prices across a region of cities, computed by the real engine · <span id="engine">engine</span> · modeled prices, never applied to a game</div>
+    <div class="sub">Prices across a region of cities, computed by the real engine · <span id="engine">engine</span> · modeled prices, never applied to a game</div>
   </div>
   <div class="spacer"></div>
+  <label class="sub" title="Which good the map and panels show">Showing <select id="good"></select></label>
   <select id="scenario" title="Load an example region"></select>
   <button id="export" title="Download this region as a file">Export</button>
   <button id="import" title="Load a region file">Import</button>
@@ -89,7 +99,7 @@
 </header>
 <div class="layout">
   <div class="mapwrap">
-    <svg id="map" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Region map: cities, transport links and steel prices"></svg>
+    <svg id="map" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Region map: cities, transport links and prices"></svg>
     <div class="toolbar" id="toolbar"></div>
     <div class="errors" id="errors"></div>
     <div class="hint" id="hint"></div>
@@ -98,13 +108,9 @@
   <aside>
     <section id="editor"></section>
     <section id="quote"></section>
-    <section>
-      <h2>Import tariff</h2>
-      <div id="policyControls"></div>
-    </section>
     <section id="timePanel">
       <h2>Over time <span class="forecast-tag sim-tag">SIMULATION</span></h2>
-      <p class="small muted" style="margin:0 0 6px">Run the region period by period. Prices step toward what the engine says (at most 2% a period) and synthetic cities react: they buy less when steel is dear, make more when it sells well, and, with people on, hire, move and invest. Synthetic, not CS2.</p>
+      <p class="small muted" style="margin:0 0 6px">Run the region period by period. Prices step toward what the engine says (by at most the price step in the settings) and synthetic cities react: they buy less when a good is dear, make more when it sells well, and, with people on, hire, move and invest. Synthetic, not CS2.</p>
       <label class="field"><span>Periods</span><input type="number" id="simPeriods" min="1" max="500" value="40"></label>
       <label class="check"><input type="checkbox" id="simPeople"> Simulate people, jobs and businesses</label>
       <div class="small muted">Unloaded cities (they play period 1, then their prices and figures freeze until the end):</div>
@@ -112,10 +118,10 @@
       <details class="shock">
         <summary>Add a change during the run</summary>
         <label class="field"><span>In period</span><input type="number" id="shockAt" min="1" value="10"></label>
-        <label class="field"><span>World steel price (%)</span><input type="number" id="shockWorld" step="5" value="0"></label>
+        <label class="field"><span>World price of the good (%)</span><input type="number" id="shockWorld" step="5" value="0"></label>
         <label class="field"><span>City</span><select id="shockCity"></select></label>
-        <label class="field"><span>Its steel capacity (%)</span><input type="number" id="shockCapacity" step="5" value="0"></label>
-        <label class="field"><span>Its steel use (%)</span><input type="number" id="shockUse" step="5" value="0"></label>
+        <label class="field"><span>Its capacity (%)</span><input type="number" id="shockCapacity" step="5" value="0"></label>
+        <label class="field"><span>Its use (%)</span><input type="number" id="shockUse" step="5" value="0"></label>
         <div class="small muted">For example world +50 for a price shock, capacity -30 for a fire, use -40 for a recession. 0 means no change.</div>
       </details>
       <div class="row"><button class="primary" id="simRun">Run</button>
@@ -123,9 +129,10 @@
           <option value="buy">Buying price (applied)</option>
           <option value="buyTarget">Buying price (target)</option>
           <option value="sell">Selling price (applied)</option>
-          <option value="output">Steel made per day</option>
-          <option value="use">Steel used per day</option>
-          <option value="capacity">Steel capacity per day</option>
+          <option value="output">Made per day</option>
+          <option value="use">Used per day</option>
+          <option value="capacity">Capacity per day</option>
+          <option value="companies">Companies</option>
           <option value="population">Population</option>
           <option value="unemployment">Unemployment (%)</option>
           <option value="commutersIn">Workers commuting in</option>
@@ -134,7 +141,7 @@
     </section>
     <section>
       <details>
-        <summary>Prices and transport costs</summary>
+        <summary>Settings: every number of the model</summary>
         <div id="settings" style="margin-top:8px"></div>
       </details>
     </section>
@@ -150,16 +157,19 @@
 const MODES = ["Road", "Rail", "Ship"];
 const MODE_COLOR = { Road: "var(--road)", Rail: "var(--rail)", Ship: "var(--ship)", Air: "var(--air)" };
 const MODE_HEX = { Road: "#a7b0bb", Rail: "#f0a03c", Ship: "#3fa7f5", Air: "#b07cff" };
-const REASONS = {
-  NoPath: "no route to this city",
-  ModeIncompatible: "routes exist, but not in a mode steel can use",
-  UnknownSupply: "supply unknown (output or local use not reported)",
-  NoSupply: "no spare steel to offer",
-  NoWorldGateway: "world connection not usable",
-  UnknownResource: "steel has no price set",
-};
+function reasonText(r) {
+  const g = gName();
+  return ({
+    NoPath: "no route to this city",
+    ModeIncompatible: `routes exist, but not in a mode ${g} can use`,
+    UnknownSupply: "supply unknown (output or local use not reported)",
+    NoSupply: `no spare ${g} to offer`,
+    NoWorldGateway: "world connection not usable",
+    UnknownResource: `${g} is not in the goods list`,
+  })[r] || r;
+}
 const TOOLS = [
-  { id: "move", key: "V", label: "Move / select", hint: "Click a city to see its steel price and edit it. Drag cities to move them. Click a link to edit it." },
+  { id: "move", key: "V", label: "Move / select", hint: "Click a city to see its prices and edit it. Drag cities to move them. Click a link to edit it." },
   { id: "city", key: "C", label: "+ City", hint: "Click empty space on the map to place a new city." },
   { id: "Road", key: "R", label: "Road", mode: true, hint: "Click a city, then another, to build a road between them." },
   { id: "Rail", key: "T", label: "Rail", mode: true, hint: "Click a city, then another, to build a railway between them." },
@@ -170,6 +180,8 @@ const STORAGE_KEY = "regions-sandbox-model-v1";
 
 let model = null;
 let analysis = null;
+let good = null;              // id of the good the map and panels show
+let defaults = null;          // the server's default settings, for maps saved in the old format
 let selected = null;          // { kind: "city" | "link", id }
 let tool = "move";
 let linkFrom = null;          // city id while drawing a link
@@ -185,6 +197,10 @@ const city = id => model.cities.find(c => c.id === id);
 const link = id => model.links.find(l => l.id === id);
 const cityName = id => city(id)?.name || id;
 const mapKm = (a, b) => Math.round(Math.hypot(a.x - b.x, a.y - b.y));
+const goodDef = () => model?.settings?.goods?.find(g => g.id === good) || null;
+const GName = () => goodDef()?.name || good || "Goods";
+const gName = () => GName().toLowerCase();
+const figs = c => c?.goods?.[good] || null;
 
 function nextId(prefix, list) {
   let n = 0;
@@ -211,7 +227,7 @@ async function analyze() {
     analysis = a;
   } catch (e) {
     if (seq !== requestSeq) return;
-    analysis = { errors: [String(e.message || e)], cities: {}, markets: [] };
+    analysis = { errors: [String(e.message || e)], cities: {}, markets: {} };
   }
   save();
   renderMap();
@@ -226,18 +242,46 @@ function changed() {
   analyzeTimer = setTimeout(analyze, 120);
 }
 
+/** Maps saved before settings existed had steel only, and a few loose prices: move them into the new shape. */
+function migrate(m) {
+  if (m.settings) return m;
+  const settings = JSON.parse(JSON.stringify(defaults));
+  const steel = settings.goods.find(g => g.id === "Steel");
+  if (steel && m.regionalPrice != null) steel.producerPrice = m.regionalPrice;
+  if (steel && m.worldPrice != null) steel.worldPrice = m.worldPrice;
+  if (Array.isArray(m.costs)) settings.modeCosts = m.costs.map(c => ({ mode: c.mode, fixedCost: c.fixed, costPerKm: c.perKm }));
+  if (m.tariffPercent > 0) settings.importTariffs = [{ resourceId: "Steel", adValoremPercent: m.tariffPercent, specificPerUnit: 0 }];
+  if (m.scarcityEnabled === false) settings.scarcity = null;
+  else if (m.scarcitySlope != null) settings.scarcity = { premiumSlope: m.scarcitySlope, maxPremium: m.scarcityCap ?? 1 };
+  return {
+    cities: (m.cities || []).map(c => ({
+      id: c.id, name: c.name, x: c.x, y: c.y, worldGatewayKm: c.worldGatewayKm ?? null,
+      goods: c.steel ? { Steel: { output: c.steel.output, inputUse: c.steel.inputUse, capacity: c.steel.capacity, companies: null } } : {},
+    })),
+    links: m.links || [],
+    settings,
+  };
+}
+
 function setModel(m) {
-  model = m;
-  // Maps saved before scarcity pricing existed: switch it on with the defaults.
-  if (model.scarcityEnabled === undefined) { model.scarcityEnabled = true; model.scarcitySlope = 0.25; model.scarcityCap = 1; }
+  model = migrate(m);
+  for (const c of model.cities) c.goods ||= {};
+  if (!goodDef()) good = model.settings.goods[0]?.id ?? null;
   selected = null; linkFrom = null; sim = null; simFrozen.clear();
-  renderEditor(); renderPolicyControls(); renderSettings();
+  renderGoodSelect(); renderEditor(); renderSettings();
   changed();
 }
 
+function renderGoodSelect() {
+  if (!goodDef()) good = model.settings.goods[0]?.id ?? null;
+  $("good").innerHTML = model.settings.goods.map(g => `<option value="${esc(g.id)}" ${g.id === good ? "selected" : ""}>${esc(g.name || g.id)}</option>`).join("");
+}
+
+$("good").addEventListener("change", e => { good = e.target.value; sim = null; renderEditor(); renderMap(); renderResults(); renderTimeChart(); });
+
 // ---------- map ----------
-function quoteFor(id) { return analysis?.cities?.[id]?.quote || null; }
-function marketFor(id) { return (analysis?.markets || []).find(m => m.cityId === id) || null; }
+function quoteFor(id) { return analysis?.cities?.[id]?.[good]?.quote || null; }
+function marketFor(id) { return (analysis?.markets?.[good] || []).find(m => m.cityId === id) || null; }
 
 // ---------- supply and demand chart for one producer (prices at the mill gate, before freight) ----------
 function marketChart(m) {
@@ -275,7 +319,7 @@ function marketChart(m) {
   if (buyers.length) dPath += ` V${Y(yBot)}`;
 
   const eqX = X(m.load), eqY = Y(m.gatePrice);
-  const svgChart = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Supply and demand for ${esc(cityName(m.cityId))}'s steel">
+  const svgChart = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Supply and demand for ${esc(cityName(m.cityId))}'s ${esc(gName())}">
     <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="#0e161f" rx="4"/>
     <line x1="${X(m.spareSupply)}" y1="${T}" x2="${X(m.spareSupply)}" y2="${H - B}" stroke="#3a4757" stroke-dasharray="3 4"/>
     <text x="${X(m.spareSupply)}" y="${H - B + 12}" text-anchor="middle" fill="#8b9bb0" font-size="10">spare ${fmt(m.spareSupply, 0)}</text>
@@ -287,15 +331,15 @@ function marketChart(m) {
     ${labels}
     ${buyers.length ? `<circle cx="${eqX}" cy="${eqY}" r="5" fill="#ffe08a" stroke="#0b1219" stroke-width="2"/>
       <text x="${Math.min(eqX + 8, W - R - 70)}" y="${eqY - 8}" fill="#ffe08a" font-size="11" font-weight="700">${fmt(m.gatePrice)}</text>` : ""}
-    <text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle" fill="#8b9bb0" font-size="10">steel per day</text>
+    <text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle" fill="#8b9bb0" font-size="10">${esc(gName())} per day</text>
     <text x="10" y="${(T + H - B) / 2}" text-anchor="middle" fill="#8b9bb0" font-size="10" transform="rotate(-90 10 ${(T + H - B) / 2})">price at the mill</text>
   </svg>`;
 
   const status = { Served: "buys here", Indifferent: "on the edge: an import or another supplier costs the same", PricedOut: "buys elsewhere at this price" };
-  const verdict = !buyers.length ? "No city needs this steel right now, so it sells at the normal price."
-    : m.premium > 1e-9 ? `Demand is ${fmt(m.pressure, 2)}× its spare steel, so the price rises by ${fmt(m.premium)} (${fmt(m.premium / m.basePrice * 100, 1)}%).`
-    : "It has enough spare steel for everyone leaning on it, so there is no price rise.";
-  return `<h2 style="margin-top:14px">${esc(cityName(m.cityId))}'s steel market</h2>
+  const verdict = !buyers.length ? `No city needs this ${esc(gName())} right now, so it sells at the normal price.`
+    : m.premium > 1e-9 ? `Demand is ${fmt(m.pressure, 2)}× its spare ${esc(gName())}, so the price rises by ${fmt(m.premium)} (${fmt(m.premium / m.basePrice * 100, 1)}%).`
+    : `It has enough spare ${esc(gName())} for everyone leaning on it, so there is no price rise.`;
+  return `<h2 style="margin-top:14px">${esc(cityName(m.cityId))}'s ${esc(gName())} market</h2>
     <div class="legend"><span><i style="background:#4fd1c5"></i>supply</span><span><i style="background:#ff7ab8"></i>demand</span><span><i style="background:#ffe08a"></i>price where they meet</span></div>
     ${svgChart}
     <p class="small">${verdict}</p>
@@ -331,13 +375,13 @@ function routePoints(destId) {
   return pts.every(Boolean) ? { pts, world: false, links: offer.path } : null;
 }
 
-function hasSurplus(c) { return !!(c.steel && c.steel.output != null && c.steel.output > 0 && (c.steel.inputUse == null || c.steel.output > c.steel.inputUse)); }
+function hasSurplus(c) { const f = figs(c); return !!(f && f.output != null && f.output > 0 && (f.inputUse == null || f.output > f.inputUse)); }
 
 function renderMap() {
   if (!model) return;
-  // Colour scale: green at the regional producer price (steel made next door), red at the world price or above.
+  // Colour scale: green at the regional producer price (made next door), red at the world price or above.
   const prices = model.cities.filter(c => !hasSurplus(c)).map(c => bestOffer(c.id)?.landedPrice).filter(p => p != null);
-  const min = model.regionalPrice, max = Math.max(model.worldPrice, ...prices);
+  const min = goodDef()?.producerPrice ?? 0, max = Math.max(goodDef()?.worldPrice ?? 1, ...prices);
   const dest = selected?.kind === "city" ? selected.id : null;
   const route = dest ? routePoints(dest) : null;
   const routeLinks = new Set(route?.links || []);
@@ -393,7 +437,7 @@ function renderMap() {
   // cities
   for (const c of model.cities) {
     const surplus = hasSurplus(c);
-    // A city with its own spare steel does not need to import it: show that rather than an import price.
+    // A city with its own spare does not need to import it: show that rather than an import price.
     const p = surplus ? null : bestOffer(c.id)?.landedPrice;
     const color = priceColor(p, min, max);
     const sel = dest === c.id;
@@ -402,10 +446,10 @@ function renderMap() {
     s += `<circle r="22" fill="${color}" stroke="${sel ? "#fff" : "#0b1219"}" stroke-width="3"/>`;
     s += `<text y="6" text-anchor="middle" font-size="17">${surplus ? "🏭" : "🏙️"}</text>`;
     s += `<text class="city-label" y="-32" text-anchor="middle">${esc(c.name)}</text>`;
-    // A producing city does not import from itself: show that it makes steel, and its raised price when overloaded.
+    // A producing city does not import from itself: show that it makes the good, and its raised price when overloaded.
     const mk = surplus ? marketFor(c.id) : null;
     const squeezed = mk && mk.premium > 1e-9;
-    const label = p != null ? fmt(p, 2) : squeezed ? `sells at ${fmt(mk.gatePrice, 2)}` : surplus ? "makes steel" : "no supply";
+    const label = p != null ? fmt(p, 2) : squeezed ? `sells at ${fmt(mk.gatePrice, 2)}` : surplus ? `makes ${gName()}` : "no supply";
     const pillFill = p != null ? color : squeezed ? "#7a5a1e" : surplus ? "#1d5c58" : "#2a3a4c";
     const w = label.length * 7.5 + 16;
     s += `<rect x="${-w / 2}" y="28" width="${w}" height="20" rx="10" fill="${pillFill}" stroke="#0b1219" stroke-width="2"/>`;
@@ -463,7 +507,7 @@ svg.addEventListener("pointerdown", evt => {
   if (tool === "city") {
     if (cityEl || linkEl) return;
     const id = nextId("city", model.cities);
-    model.cities.push({ id, name: `City ${id.split("-")[1]}`, x: p.x, y: p.y, steel: null, worldGatewayKm: null });
+    model.cities.push({ id, name: `City ${id.split("-")[1]}`, x: p.x, y: p.y, goods: {}, worldGatewayKm: null });
     select({ kind: "city", id }); changed(); return;
   }
   if (tool === "delete") {
@@ -543,20 +587,23 @@ function renderEditor() {
   const el = $("editor");
   if (!model) return;
   if (!selected) {
-    el.innerHTML = `<h2>Selection</h2><p class="muted">Nothing selected. Click a city to see what steel costs there, or pick a tool above the map to build.</p>`;
+    el.innerHTML = `<h2>Selection</h2><p class="muted">Nothing selected. Click a city to see what goods cost there, or pick a tool above the map to build.</p>`;
     return;
   }
   if (selected.kind === "city") {
     const c = city(selected.id); if (!c) { selected = null; renderEditor(); return; }
-    const st = c.steel;
+    const st = figs(c);
+    const others = Object.keys(c.goods || {}).filter(g => g !== good);
     el.innerHTML = `<h2>City</h2>
       <label class="field"><span>Name</span><input data-f="name" value="${esc(c.name)}"></label>
-      <label class="check"><input type="checkbox" data-f="hasSteel" ${st ? "checked" : ""}> Reports steel (production and use)</label>
+      <label class="check"><input type="checkbox" data-f="hasGood" ${st ? "checked" : ""}> Makes or uses ${esc(gName())}</label>
       ${st ? `
         <label class="field"><span>Output per day</span><input type="number" min="0" data-f="output" value="${st.output ?? ""}" placeholder="unknown"></label>
         <label class="field"><span>Used locally per day</span><input type="number" min="0" data-f="inputUse" value="${st.inputUse ?? ""}" placeholder="unknown"></label>
         <label class="field"><span>Capacity per day</span><input type="number" min="0" data-f="capacity" value="${st.capacity ?? ""}" placeholder="unknown"></label>
+        <label class="field"><span>Companies</span><input type="number" min="0" step="1" data-f="companies" value="${st.companies ?? ""}" placeholder="from capacity"></label>
         <div class="small muted">Leave a box empty if it is unknown. Unknown is never treated as zero: a city whose output or use is unknown does not sell.</div>` : ""}
+      ${others.length ? `<div class="small muted">Also reports: ${others.map(esc).join(", ")}. Pick a good at the top to edit it.</div>` : ""}
       <label class="check"><input type="checkbox" data-f="hasWorld" ${c.worldGatewayKm != null ? "checked" : ""}> Connected to the world market</label>
       ${c.worldGatewayKm != null ? `<label class="field"><span>Distance to the world (km)</span><input type="number" min="0" data-f="worldKm" value="${c.worldGatewayKm}"></label>` : ""}
       <div class="row"><button class="danger" data-action="delete">Delete city</button></div>`;
@@ -578,10 +625,10 @@ $("editor").addEventListener("input", e => {
   if (selected.kind === "city") {
     const c = city(selected.id);
     if (f === "name") c.name = e.target.value;
-    else if (f === "hasSteel") { c.steel = e.target.checked ? { output: 0, inputUse: 0, capacity: null } : null; renderEditor(); }
+    else if (f === "hasGood") { if (e.target.checked) c.goods[good] = { output: 0, inputUse: 0, capacity: null, companies: null }; else delete c.goods[good]; renderEditor(); }
     else if (f === "hasWorld") { c.worldGatewayKm = e.target.checked ? 100 : null; renderEditor(); }
     else if (f === "worldKm") c.worldGatewayKm = numOrNull(e.target.value) ?? 0;
-    else c.steel[f] = numOrNull(e.target.value);
+    else { const v = numOrNull(e.target.value); c.goods[good][f] = f === "companies" && v != null ? Math.round(v) : v; }
   } else {
     const l = link(selected.id);
     if (f === "mode") l.mode = e.target.value;
@@ -629,17 +676,17 @@ function renderResults() {
     else counts.none++;
   }
   $("summary").innerHTML = `<span><b>${model.cities.length}</b> cities</span><span><b>${model.links.length}</b> links</span>
-    <span><b>${counts.own}</b> make their own steel</span><span><b>${counts.regional}</b> buy from the region</span><span><b>${counts.world}</b> import from the world</span><span><b>${counts.none}</b> have no supply</span>`;
+    <span><b>${counts.own}</b> make their own ${esc(gName())}</span><span><b>${counts.regional}</b> buy from the region</span><span><b>${counts.world}</b> import from the world</span><span><b>${counts.none}</b> have no supply</span>`;
 
   // quote panel
   const q = selected?.kind === "city" ? quoteFor(selected.id) : null;
   const el = $("quote");
   if (!selected || selected.kind !== "city") {
-    el.innerHTML = `<h2>Steel price</h2><p class="muted">Select a city to see where its steel would come from and why.</p>`;
+    el.innerHTML = `<h2>${esc(GName())} price</h2><p class="muted">Select a city to see where its ${esc(gName())} would come from and why.</p>`;
   } else if (!q) {
-    el.innerHTML = `<h2>Steel price</h2><p class="muted">No result yet.</p>`;
+    el.innerHTML = `<h2>${esc(GName())} price</h2><p class="muted">No result yet.</p>`;
   } else {
-    const me = analysis.cities[selected.id];
+    const me = analysis.cities[selected.id]?.[good];
     const maxLanded = Math.max(1, ...q.offers.filter(o => o.eligible).map(o => o.landedPrice));
     const win = q.selectedOfferIndex != null ? q.offers[q.selectedOfferIndex] : null;
     const producer = hasSurplus(city(selected.id));
@@ -647,16 +694,16 @@ function renderResults() {
     let h = "";
     if (producer) {
       // A producer: its own market is the interesting part; imports are only for comparison.
-      h += market ? marketChart(market).replace('style="margin-top:14px"', "") : `<h2>Steel</h2><p>${esc(cityName(selected.id))} makes its own steel.</p>`;
-      h += `<h2 style="margin-top:14px">If it bought steel instead</h2><p class="small muted">It makes its own steel, so it does not import. Other offers, for comparison:</p>`;
+      h += market ? marketChart(market).replace('style="margin-top:14px"', "") : `<h2>${esc(GName())}</h2><p>${esc(cityName(selected.id))} makes its own ${esc(gName())}.</p>`;
+      h += `<h2 style="margin-top:14px">If it bought ${esc(gName())} instead</h2><p class="small muted">It makes its own ${esc(gName())}, so it does not import. Other offers, for comparison:</p>`;
     } else {
-      h += `<h2>Steel price</h2><h3>Steel delivered to ${esc(cityName(q.destCityId))}</h3>`;
-      if (me?.demand > 0) h += `<p class="small">Needs <b>${fmt(me.demand, 0)}</b> steel per day (uses more than it makes).</p>`;
+      h += `<h2>${esc(GName())} price</h2><h3>${esc(GName())} delivered to ${esc(cityName(q.destCityId))}</h3>`;
+      if (me?.demand > 0) h += `<p class="small">Needs <b>${fmt(me.demand, 0)}</b> ${esc(gName())} per day (uses more than it makes).</p>`;
       h += win
         ? `<p>Cheapest: <b>${esc(win.originKind === "World" ? "the world market" : cityName(win.originCityId))}</b> at <b>${fmt(win.landedPrice)}</b></p>`
-        : `<p class="muted">No offer can reach this city. It has no regional route to a supplier with spare steel, and no usable world connection.</p>`;
+        : `<p class="muted">No offer can reach this city. It has no regional route to a supplier with spare ${esc(gName())}, and no usable world connection.</p>`;
     }
-    if (!q.offers.length) h += `<p class="muted small">No other city reports steel, and this city has no world connection.</p>`;
+    if (!q.offers.length) h += `<p class="muted small">No other city reports ${esc(gName())}, and this city has no world connection.</p>`;
     q.offers.forEach((o, i) => {
       const name = o.originKind === "World" ? "World market" : cityName(o.originCityId);
       h += `<div class="offer ${i === q.selectedOfferIndex ? "win" : ""} ${o.eligible ? "" : "out"}">
@@ -666,13 +713,13 @@ function renderResults() {
         h += `<div class="bar"><i style="width:${pct(o.producerPrice - 0)};background:#6c7a8c"></i><i style="width:${pct(o.scarcityPremium || 0)};background:#f5b84a"></i><i style="width:${pct(o.freight)};background:#3fa7f5"></i><i style="width:${pct(o.tariff)};background:#ff6b6b"></i></div>
           <div class="reason">${esc(routeText(o))} · producer ${fmt(o.producerPrice)}${o.scarcityPremium ? ` + scarcity ${fmt(o.scarcityPremium)}` : ""} + freight ${fmt(o.freight)}${o.tariff ? ` + customs ${fmt(o.tariff)}` : ""}${o.effectiveRegionalOfferPerGameDay != null ? ` · offers ${fmt(o.effectiveRegionalOfferPerGameDay, 0)}/day` : ""}</div>`;
       } else {
-        h += `<div class="reason">Excluded: ${esc(REASONS[o.excludedReason] || o.excludedReason)}${o.effectiveRegionalOfferPerGameDay != null ? ` (${fmt(o.effectiveRegionalOfferPerGameDay, 0)}/day)` : ""}</div>`;
+        h += `<div class="reason">Excluded: ${esc(reasonText(o.excludedReason))}${o.effectiveRegionalOfferPerGameDay != null ? ` (${fmt(o.effectiveRegionalOfferPerGameDay, 0)}/day)` : ""}</div>`;
       }
       h += `</div>`;
     });
     h += `<div class="legend" style="margin-top:8px"><span><i style="background:#6c7a8c"></i>producer price</span><span><i style="background:#f5b84a"></i>scarcity</span><span><i style="background:#3fa7f5"></i>freight</span><span><i style="background:#ff6b6b"></i>customs</span></div>`;
     if (me?.effectiveOffer != null || me?.supplyExcluded) {
-      h += `<p class="small muted" style="margin-top:10px">As a supplier: ${me.supplyExcluded ? esc(REASONS[me.supplyExcluded] || me.supplyExcluded) : `offers ${fmt(me.effectiveOffer, 0)} per day to other cities (${esc(me.supplyNote)})`}.</p>`;
+      h += `<p class="small muted" style="margin-top:10px">As a supplier: ${me.supplyExcluded ? esc(reasonText(me.supplyExcluded)) : `offers ${fmt(me.effectiveOffer, 0)} per day to other cities (${esc(me.supplyNote)})`}.</p>`;
     }
     if (market && !producer) h += marketChart(market);
     h += `<p class="small muted">A modeled price, not a physical trade. Nothing here is applied to a game.</p>`;
@@ -680,56 +727,199 @@ function renderResults() {
   }
 }
 
-// ---------- policies and settings (rendered on load) ----------
-function renderPolicyControls() {
-  $("policyControls").innerHTML = `
-    <div class="small muted">Customs on world steel. Never charged on trade between your cities.</div>
-    <div class="slider"><span>Tariff</span><input type="range" min="0" max="100" step="1" data-p="tariff" aria-label="Import tariff percent" value="${model.tariffPercent}"><span data-v="tariff">${model.tariffPercent}%</span></div>`;
+// ---------- settings: every number of the model, edited in place ----------
+// The editor is drawn from the settings object itself, so a new setting shows up here without extra code.
+const ALL_MODES = ["Road", "Rail", "Ship", "Air"];
+const BLOCKS = {
+  goods: ["Goods", "What cities make, use and trade. The id is how everything else refers to a good."],
+  industries: ["Industries", "Kinds of business, each making one good, with the jobs it needs and any goods it uses up."],
+  peopleGroups: ["People groups", "Groups of people with the same kind of jobs, for example by education."],
+  modeCosts: ["Transport costs", "Freight on a link = fixed cost + cost per km × distance. A mode with no cost here cannot be used."],
+  importTariffs: ["Import tariffs", "Customs on world goods: world price × percent ÷ 100 + a fixed amount. Never on trade between your cities."],
+  scarcity: ["Scarcity pricing", "When the cities buying from a producer want more than it has spare, its price climbs, until buyers would rather import or buy elsewhere."],
+  prices: ["Price changes", "How fast the prices cities actually pay move toward what the engine says."],
+  economy: ["Businesses and households", "How output, household use and companies react, each period. Used by the simulation."],
+  people: ["People", "Jobs, homes, commuting and migration, each period. Used when people are simulated."],
+};
+const FIELD_LABELS = {
+  id: "Id", name: "Name", producerPrice: "Producer price", worldPrice: "World price", modes: "Can travel by",
+  priceSensitivity: "Household price sensitivity (0 = none)", good: "Makes", capacityPerCompany: "Capacity per company, per day",
+  jobsPerUnit: "Jobs per unit made, by people group", inputsPerUnit: "Goods used up per unit made (not simulated yet)",
+  defaultPopulation: "Population in a city with no figures", mode: "Mode", fixedCost: "Fixed cost per link", costPerKm: "Cost per km",
+  resourceId: "Good", adValoremPercent: "Percent of the world price", specificPerUnit: "Fixed amount per unit",
+  premiumSlope: "Rise per 100% overload (share of price)", maxPremium: "Largest rise (share of price)",
+  maxStepFraction: "Largest move per period (share of producer price)",
+  supplyElasticity: "How strongly output follows the selling price", adjustment: "Share of the gap closed each period",
+  maxOutputStep: "Largest output change per period (share of capacity)", businessShareOfUse: "Share of use that is businesses (the rest is households)",
+  entryPremium: "Selling this far above the producer price attracts companies", entryUtilisation: "…if companies are at least this busy",
+  companyGrowth: "Most new companies per period (share)", exitUtilisation: "Companies close when less busy than this",
+  companyShrink: "Most closures per period (share)", initialSpaceRatio: "Industrial buildings, as a multiple of the companies",
+  initialEmploymentRate: "Share employed at the start", initialHousingRatio: "Homes at the start, per person",
+  commuteMaxKm: "Longest commute (km)", migrationRate: "Migration toward lower unemployment (rate)",
+  maxMigrationShare: "Most of a group that moves per period", immigrationRate: "Arrivals from abroad (share of open jobs)",
+  emigrationThreshold: "People leave the country above this unemployment", emigrationRate: "…this share of the unemployed per period",
+  unemployedSpending: "Spending of an unemployed person, relative to employed",
+};
+const humanize = k => FIELD_LABELS[k] || k.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
+const openItems = new Set();
+
+function uniqueId(prefix, list) {
+  let n = 1;
+  while (list.some(x => x.id === `${prefix}-${n}`)) n++;
+  return `${prefix}-${n}`;
 }
 
-$("policyControls").addEventListener("input", e => {
-  const p = e.target.dataset.p; if (!p) return;
-  const v = Number(e.target.value) || 0;
-  if (p === "tariff") model.tariffPercent = v;
-  const label = $("policyControls").querySelector(`[data-v="${p}"]`); if (label) label.textContent = `${v}%`;
-  changed();
-});
+const TEMPLATES = {
+  goods: () => ({ id: uniqueId("good", model.settings.goods), name: "New good", producerPrice: 100, worldPrice: 130, modes: ["Road", "Rail", "Ship"], priceSensitivity: 0.8 }),
+  industries: () => ({
+    id: uniqueId("industry", model.settings.industries), name: "New industry", good: good ?? model.settings.goods[0]?.id ?? "",
+    capacityPerCompany: 300, jobsPerUnit: Object.fromEntries(model.settings.peopleGroups.map(g => [g.id, 0.5])), inputsPerUnit: {},
+  }),
+  peopleGroups: () => ({ id: uniqueId("group", model.settings.peopleGroups), name: "New group", defaultPopulation: 1000 }),
+  modeCosts: () => ({ mode: ALL_MODES.find(m => !model.settings.modeCosts.some(c => c.mode === m)) || "Road", fixedCost: 0, costPerKm: 0.1 }),
+  importTariffs: () => ({ resourceId: good ?? "", adValoremPercent: 10, specificPerUnit: 0 }),
+  scarcity: () => ({ premiumSlope: 0.25, maxPremium: 1 }),
+};
+
+function getPath(path) { return path.split(".").reduce((o, k) => o?.[k], model.settings); }
+function setPath(path, value) {
+  const keys = path.split("."), last = keys.pop();
+  const parent = keys.reduce((o, k) => o[k], model.settings);
+  parent[last] = value;
+}
 
 function renderSettings() {
-  const cost = m => model.costs.find(c => c.mode === m);
-  $("settings").innerHTML = `
-    <label class="field"><span>Regional steel producer price</span><input type="number" min="0" data-s="regionalPrice" value="${model.regionalPrice}"></label>
-    <label class="field"><span>World steel price</span><input type="number" min="0" data-s="worldPrice" value="${model.worldPrice}"></label>
-    <table style="margin-top:8px"><tr><th>Mode</th><th>Fixed cost</th><th>Cost per km</th></tr>
-    ${MODES.map(m => `<tr><td>${m}</td><td><input type="number" min="0" step="1" data-s="fixed-${m}" value="${cost(m)?.fixed ?? 0}" style="width:80px"></td>
-      <td><input type="number" min="0" step="0.01" data-s="perKm-${m}" value="${cost(m)?.perKm ?? 0}" style="width:80px"></td></tr>`).join("")}</table>
-    <div class="small muted" style="margin-top:6px">Freight on a link = fixed cost + cost per km × distance. These are model inputs, not game values.</div>
-    <h2 style="margin-top:14px">Supply and demand</h2>
-    <label class="check"><input type="checkbox" data-s="scarcityEnabled" ${model.scarcityEnabled ? "checked" : ""}> Scarcity pricing: overloaded producers charge more</label>
-    <label class="field"><span>Price rise per 100% overload (%)</span><input type="number" min="0" step="5" data-s="scarcitySlopePct" value="${Math.round(model.scarcitySlope * 100)}"></label>
-    <label class="field"><span>Maximum price rise (%)</span><input type="number" min="0" step="10" data-s="scarcityCapPct" value="${Math.round(model.scarcityCap * 100)}"></label>
-    <div class="small muted">A producer sells its spare steel at the normal price. When cities need more than that, its price climbs along the supply curve, until buyers would rather import or buy elsewhere.</div>`;
+  if (!model) return;
+  $("settings").innerHTML = Object.keys(model.settings).map(settingsBlock).join("")
+    + `<div class="small muted" style="margin-top:8px">These are model inputs, not game values. Ids must be unique; renaming a good's or group's id updates everything that refers to it.</div>`;
 }
 
+function settingsBlock(key) {
+  const v = model.settings[key];
+  const [title, help] = BLOCKS[key] || [humanize(key), ""];
+  let h = `<div class="set-block"><h4>${esc(title)}</h4>${help ? `<p class="set-help">${esc(help)}</p>` : ""}`;
+  if (Array.isArray(v)) {
+    v.forEach((item, i) => h += settingsItem(key, i, item));
+    h += `<button class="mini" data-add="${key}">+ Add</button>`;
+  } else if (v === null) {
+    h += `<p class="set-help">Off.</p><button class="mini" data-on="${key}">Switch on</button>`;
+  } else {
+    h += settingsFields(v, key);
+    if (TEMPLATES[key]) h += `<button class="mini danger" data-off="${key}">Switch off</button>`;
+  }
+  return h + `</div>`;
+}
+
+function settingsItem(key, i, item) {
+  const path = `${key}.${i}`;
+  const title = item.name || item.id || item.mode || item.resourceId || `#${i + 1}`;
+  return `<details class="set-item" data-open="${path}" ${openItems.has(path) ? "open" : ""}><summary>${esc(title)}</summary>
+    ${settingsFields(item, path)}<button class="mini danger" data-remove="${path}">Remove</button></details>`;
+}
+
+function settingsFields(obj, path) {
+  let h = "";
+  for (const [k, v] of Object.entries(obj)) {
+    const p = `${path}.${k}`;
+    const label = `<span>${esc(humanize(k))}</span>`;
+    if (typeof v === "number") {
+      h += `<label class="set-row">${label}<input type="number" step="any" data-path="${p}" value="${v}"><span></span></label>`;
+    } else if (k === "mode") {
+      h += `<label class="set-row">${label}<select data-path="${p}">${ALL_MODES.map(m => `<option ${m === v ? "selected" : ""}>${m}</option>`).join("")}</select><span></span></label>`;
+    } else if (k === "good" || k === "resourceId") {
+      h += `<label class="set-row">${label}<select data-path="${p}">${model.settings.goods.map(g => `<option value="${esc(g.id)}" ${g.id === v ? "selected" : ""}>${esc(g.name || g.id)}</option>`).join("")}${model.settings.goods.some(g => g.id === v) ? "" : `<option selected value="${esc(v)}">${esc(v)} (unknown)</option>`}</select><span></span></label>`;
+    } else if (typeof v === "string") {
+      h += `<label class="set-row">${label}<input data-path="${p}" value="${esc(v)}"><span></span></label>`;
+    } else if (Array.isArray(v)) {
+      h += `<div class="set-row">${label}</div><div class="set-modes">${ALL_MODES.map(m =>
+        `<label><input type="checkbox" data-list="${p}" value="${m}" ${v.includes(m) ? "checked" : ""}> ${m}</label>`).join("")}</div>`;
+    } else if (v && typeof v === "object") {
+      // A table keyed by group or good id.
+      const options = k === "jobsPerUnit" ? model.settings.peopleGroups.map(g => g.id) : model.settings.goods.map(g => g.id);
+      h += `<div class="set-row">${label}</div>`;
+      for (const [dk, dv] of Object.entries(v))
+        h += `<label class="set-row"><span style="padding-left:12px">${esc(dk)}</span><input type="number" step="any" data-path="${p}.${dk}" value="${dv}"><button class="mini danger" title="Remove" data-dict-remove="${p}.${dk}">×</button></label>`;
+      const missing = options.filter(o => !(o in v));
+      if (missing.length) h += `<div class="set-row"><span style="padding-left:12px"><select data-dict-pick="${p}">${missing.map(o => `<option>${esc(o)}</option>`).join("")}</select></span><button class="mini" data-dict-add="${p}">+ Add</button><span></span></div>`;
+    }
+  }
+  return h;
+}
+
+/** A good's id changed: every reference to it follows. */
+function renameGood(from, to) {
+  for (const c of model.cities) if (c.goods?.[from]) { c.goods[to] = c.goods[from]; delete c.goods[from]; }
+  for (const i of model.settings.industries) {
+    if (i.good === from) i.good = to;
+    if (i.inputsPerUnit && from in i.inputsPerUnit) { i.inputsPerUnit[to] = i.inputsPerUnit[from]; delete i.inputsPerUnit[from]; }
+  }
+  for (const t of model.settings.importTariffs) if (t.resourceId === from) t.resourceId = to;
+  if (good === from) good = to;
+}
+
+/** A people group's id changed: the industries' job tables follow. */
+function renameGroup(from, to) {
+  for (const i of model.settings.industries)
+    if (i.jobsPerUnit && from in i.jobsPerUnit) { i.jobsPerUnit[to] = i.jobsPerUnit[from]; delete i.jobsPerUnit[from]; }
+}
+
+function settingsChanged(structure) {
+  if (structure) { renderSettings(); renderGoodSelect(); renderEditor(); }
+  changed();
+}
+
+$("settings").addEventListener("toggle", e => {
+  const p = e.target.dataset?.open; if (!p) return;
+  if (e.target.open) openItems.add(p); else openItems.delete(p);
+}, true);
+
 $("settings").addEventListener("input", e => {
-  const s = e.target.dataset.s; if (!s) return;
-  const v = Number(e.target.value);
-  if (s === "scarcityEnabled") model.scarcityEnabled = e.target.checked;
-  else if (s === "scarcitySlopePct") model.scarcitySlope = Math.max(0, v) / 100;
-  else if (s === "scarcityCapPct") model.scarcityCap = Math.max(0, v) / 100;
-  else if (s === "regionalPrice" || s === "worldPrice") model[s] = v;
-  else {
-    const [field, mode] = s.split("-");
-    let c = model.costs.find(c => c.mode === mode);
-    if (!c) { c = { mode, fixed: 0, perKm: 0 }; model.costs.push(c); }
-    c[field] = v;
+  const path = e.target.dataset.path; if (!path || e.target.tagName === "SELECT") return;
+  if (e.target.type === "number") {
+    if (e.target.value === "" || !isFinite(Number(e.target.value))) return; // keep the last good value while typing
+    setPath(path, Number(e.target.value));
+  } else {
+    const old = getPath(path), value = e.target.value;
+    if (/^goods\.\d+\.id$/.test(path)) { if (!value || model.settings.goods.some(g => g.id === value)) return; renameGood(old, value); }
+    if (/^peopleGroups\.\d+\.id$/.test(path)) { if (!value || model.settings.peopleGroups.some(g => g.id === value)) return; renameGroup(old, value); }
+    setPath(path, value);
+    if (/\.(id|name)$/.test(path)) { renderGoodSelect(); renderEditor(); }
   }
   changed();
 });
 
+$("settings").addEventListener("change", e => {
+  const t = e.target;
+  if (t.tagName === "SELECT" && t.dataset.path) { setPath(t.dataset.path, t.value); settingsChanged(false); return; }
+  if (t.dataset.list) {
+    const list = getPath(t.dataset.list);
+    if (t.checked && !list.includes(t.value)) list.push(t.value);
+    if (!t.checked) list.splice(list.indexOf(t.value), 1);
+    settingsChanged(false);
+  }
+});
+
+$("settings").addEventListener("click", e => {
+  const d = e.target.dataset; if (!d) return;
+  if (d.add) { const list = model.settings[d.add]; list.push(TEMPLATES[d.add] ? TEMPLATES[d.add]() : {}); openItems.add(`${d.add}.${list.length - 1}`); settingsChanged(true); }
+  else if (d.remove) {
+    const [key, i] = d.remove.split(".");
+    model.settings[key].splice(Number(i), 1);
+    for (const p of [...openItems]) if (p.startsWith(key + ".")) openItems.delete(p);
+    settingsChanged(true);
+  }
+  else if (d.on) { model.settings[d.on] = TEMPLATES[d.on](); settingsChanged(true); }
+  else if (d.off) { model.settings[d.off] = null; settingsChanged(true); }
+  else if (d.dictRemove) { const keys = d.dictRemove.split("."); const k = keys.pop(); delete getPath(keys.join("."))[k]; settingsChanged(true); }
+  else if (d.dictAdd) {
+    const pick = $("settings").querySelector(`[data-dict-pick="${d.dictAdd}"]`);
+    if (pick?.value) { getPath(d.dictAdd)[pick.value] = 0; settingsChanged(true); }
+  }
+});
+
 // ---------- over time ----------
 const SERIES = ["#4fd1c5", "#f0a03c", "#ff7ab8", "#3fa7f5", "#b07cff", "#ffe08a", "#3ecf8e", "#ff6b6b", "#a7b0bb", "#7ee0ff"];
-const METRIC_DIGITS = { buy: 2, buyTarget: 2, sell: 2, output: 0, use: 0, capacity: 0, population: 0, unemployment: 1, commutersIn: 0 };
+const METRIC_DIGITS = { buy: 2, buyTarget: 2, sell: 2, output: 0, use: 0, capacity: 0, companies: 1, population: 0, unemployment: 1, commutersIn: 0 };
 const PEOPLE_METRICS = new Set(["population", "unemployment", "commutersIn"]);
 let sim = null;               // { result, modelJson, frozen, shock, people }
 const simFrozen = new Set();
@@ -761,7 +951,7 @@ async function runSimulation() {
     usePercent: Number($("shockUse").value) || 0,
   };
   const hasShock = shock.worldPricePercent !== 0 || shock.capacityPercent !== 0 || shock.usePercent !== 0;
-  const request = { model, periods, people: $("simPeople").checked, frozen: [...simFrozen], shock: hasShock ? shock : null };
+  const request = { model, periods, people: $("simPeople").checked, frozen: [...simFrozen], shock: hasShock ? shock : null, good };
   $("simRun").disabled = true;
   $("simResult").innerHTML = `<p class="small muted">Running ${periods} periods…</p>`;
   try {
@@ -781,7 +971,7 @@ function renderTimeChart() {
   const metric = $("simMetric").value;
   const digits = METRIC_DIGITS[metric] ?? 2;
   const byCity = r.metrics[metric] || {};
-  const GOODS_ONLY = new Set(["output", "capacity"]);  // a city that never makes steel has no line here
+  const GOODS_ONLY = new Set(["output", "capacity", "companies"]);  // a city that never makes the good has no line here
   const ids = Object.keys(byCity).filter(id => byCity[id].some(v => v != null && (!GOODS_ONLY.has(metric) || v !== 0)));
   const stale = sim.modelJson !== JSON.stringify(model) ? `<div class="stale-run">The map has changed since this run. Press Run again to update it.</div>` : "";
   if (!ids.length) {
@@ -868,6 +1058,7 @@ async function init() {
   const scenarios = await api("/api/scenarios");
   $("scenario").innerHTML = `<option value="">Load an example…</option><option value="__empty">Empty map</option>` +
     scenarios.map(s => `<option value="${esc(s.name)}" title="${esc(s.description)}">${esc(s.name)}: ${esc(s.description.slice(0, 60))}${s.description.length > 60 ? "…" : ""}</option>`).join("");
+  defaults = (await api("/api/empty")).settings;
   const saved = loadSaved();
   if (saved?.cities) setModel(saved); else await loadScenario("corridor");
 }

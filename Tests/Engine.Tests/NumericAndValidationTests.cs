@@ -85,7 +85,7 @@ public class NumericAndValidationTests
     {
         var f = Fixture.GoldenBasic();
         f.Cost(TransportMode.Rail).FixedCost = -1;
-        f.Manifest.Parameters.ResourcePrices[0].WorldProducerPriceIndex = double.NaN;
+        f.SteelGood.WorldPrice = double.NaN;
         f.Manifest.WorldGateways[0].DistanceKm = -5;
         f.Steel("city-a").CapacityEstimatePerGameDay = -1;
         var ex = Assert.Throws<RegionStateException>(() => f.Quote());

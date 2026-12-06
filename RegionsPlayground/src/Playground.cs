@@ -28,12 +28,13 @@ public sealed class PlaygroundBuyer
     public BuyerStatus Status { get; set; }
 }
 
-public sealed class CityAnalysis
+/// <summary>One city and one good.</summary>
+public sealed class GoodAnalysis
 {
-    /// <summary>Steel this city needs per day (use - output, both known); 0 otherwise.</summary>
+    /// <summary>What the city needs per day (use - output, both known); 0 otherwise.</summary>
     public double Demand { get; set; }
     public QuoteResult? Quote { get; set; }
-    /// <summary>This city's own steel as a supplier: its spare, or why it cannot sell.</summary>
+    /// <summary>The city as a supplier: its spare, or why it cannot sell.</summary>
     public double? EffectiveOffer { get; set; }
     public ExcludedReason? SupplyExcluded { get; set; }
     public string SupplyNote { get; set; } = "";
@@ -43,46 +44,37 @@ public sealed class Analysis
 {
     /// <summary>Invalid input. When not empty, nothing else is filled in.</summary>
     public List<string> Errors { get; set; } = new();
-    public Dictionary<string, CityAnalysis> Cities { get; set; } = new();
-    /// <summary>Per supplier, when scarcity pricing is on.</summary>
-    public List<PlaygroundMarket> Markets { get; set; } = new();
+    /// <summary>By city id, then good id.</summary>
+    public Dictionary<string, Dictionary<string, GoodAnalysis>> Cities { get; set; } = new();
+    /// <summary>By good id: per supplier, when scarcity pricing is on.</summary>
+    public Dictionary<string, List<PlaygroundMarket>> Markets { get; set; } = new();
     public string EngineVersion { get; set; } = LandedCostEngine.EngineVersion;
 }
 
 /// <summary>
-/// Bridge between the sandbox model and the real engine. Each city becomes a synthetic city with one transport gate
-/// per mode it uses ("oc-road", "oc-rail", ...) plus "oc-world" for its world connection, publishing one snapshot.
-/// Nothing here re-implements pricing: every number shown in the UI comes from LandedCostEngine.
+/// Bridge between the sandbox model and the real engine and simulator. Each city becomes a synthetic city with one
+/// transport gate per mode it uses ("oc-road", "oc-rail", ...) plus "oc-world" for its world connection, publishing one
+/// snapshot. Nothing here re-implements pricing: every number shown comes from the engine and the simulator.
 /// </summary>
 public static class Playground
 {
-    public const string Resource = "Steel";
     private const string WorldGate = "oc-world";
 
-    public static readonly TransportMode[] Modes = { TransportMode.Road, TransportMode.Rail, TransportMode.Ship };
-
-    public const double DefaultScarcitySlope = 0.25;
-    public const double DefaultScarcityCap = 1.0;
-
-    public static PlaygroundModel Empty() => new()
+    /// <summary>The model's defaults, with scarcity pricing switched on so supply and demand matter.</summary>
+    public static ModelParameters DefaultSettings()
     {
-        Costs = DefaultCosts(),
-        ScarcityEnabled = true, ScarcitySlope = DefaultScarcitySlope, ScarcityCap = DefaultScarcityCap,
-    };
+        var s = RegionDefaults.Parameters();
+        s.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
+        return s;
+    }
 
-    private static List<PlaygroundModeCost> DefaultCosts() => new()
-    {
-        // The same test values as the built-in scenarios. Arbitrary model inputs, not game constants.
-        new() { Mode = TransportMode.Road, Fixed = 2, PerKm = 0.1 },
-        new() { Mode = TransportMode.Rail, Fixed = 18, PerKm = 0.04 },
-        new() { Mode = TransportMode.Ship, Fixed = 30, PerKm = 0.01 },
-    };
+    public static PlaygroundModel Empty() => new() { Settings = DefaultSettings() };
 
     private static string Gate(TransportMode mode) => "oc-" + mode.ToString().ToLowerInvariant();
 
     public static RegionState ToState(PlaygroundModel model)
     {
-        var manifest = new RegionManifest { RegionId = "sandbox" };
+        var manifest = new RegionManifest { RegionId = "sandbox", Parameters = model.Settings };
 
         foreach (var c in model.Cities)
             manifest.Cities.Add(new CityEntry
@@ -107,15 +99,6 @@ public static class Playground
         foreach (var c in model.Cities.Where(c => c.WorldGatewayKm != null))
             manifest.WorldGateways.Add(new WorldGateway { CityId = c.Id, EndpointKey = WorldGate, Mode = TransportMode.Road, DistanceKm = c.WorldGatewayKm!.Value });
 
-        manifest.Parameters.ModeCosts = model.Costs.Select(c => new ModeCost { Mode = c.Mode, FixedCost = c.Fixed, CostPerKm = c.PerKm }).ToList();
-        manifest.Parameters.ResourcePrices = new() { new ResourcePrice { ResourceId = Resource, RegionalProducerPriceIndex = model.RegionalPrice, WorldProducerPriceIndex = model.WorldPrice } };
-
-        if (model.ScarcityEnabled)
-            manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = model.ScarcitySlope, MaxPremium = model.ScarcityCap };
-
-        if (model.TariffPercent > 0)
-            manifest.Parameters.ImportTariffs.Add(new ImportTariff { ResourceId = Resource, AdValoremPercent = model.TariffPercent });
-
         var snapshots = new List<CitySnapshot>();
         foreach (var c in model.Cities)
         {
@@ -123,11 +106,12 @@ public static class Playground
             foreach (var mode in model.Links.Where(l => l.A == c.Id || l.B == c.Id).Select(l => l.Mode).Distinct())
                 city.Gate(Gate(mode), mode);
             if (c.WorldGatewayKm != null) city.Gate(WorldGate, TransportMode.Road);
-            if (c.Steel != null) city.Resource(Resource, c.Steel.Output, c.Steel.InputUse, c.Steel.Capacity);
+            foreach (var (good, f) in c.Goods)
+                city.Resource(good, f.Output, f.InputUse, f.Capacity, f.Companies);
             snapshots.Add(city.Capture());
         }
 
-        return new RegionState(manifest, snapshots, ResourceTable.Default());
+        return new RegionState(manifest, snapshots);
     }
 
     /// <summary>The same region as ToState, as a simulator scenario (cities published in map order).</summary>
@@ -144,11 +128,25 @@ public static class Playground
         return scenario;
     }
 
+    /// <summary>Settings and map problems, in words. Empty when the region is usable.</summary>
+    public static List<string> Problems(PlaygroundModel model)
+    {
+        if (model.Settings == null) return new() { "settings are missing" };
+        var problems = SettingsCheck.Problems(model.Settings);
+        if (problems.Count > 0) return problems;
+        try { problems.AddRange(RegionStateValidator.Validate(ToState(model))); }
+        catch (ArgumentException ex) { problems.Add(ex.Message); }
+        foreach (var c in model.Cities)
+            foreach (var good in c.Goods.Keys.Where(g => model.Settings.Goods.All(x => x.Id != g)))
+                problems.Add($"cities[{c.Id}]: reports '{good}', which is not in the goods list");
+        return problems;
+    }
+
     public const int MaxPeriods = 500;
 
     /// <summary>
-    /// Runs the map over time in the synthetic simulator (Phases 1-4): applied prices step toward the engine's
-    /// targets and synthetic cities react. Frozen cities play period 1, publish, then are unloaded. Synthetic results, not CS2.
+    /// Runs the map over time in the synthetic simulator: applied prices step toward the engine's targets and the cities
+    /// react. Frozen cities play period 1, publish, then are closed. Synthetic results, not CS2.
     /// </summary>
     public static SimulationResult Simulate(SimulationRequest request)
     {
@@ -163,8 +161,11 @@ public static class Playground
                 result.Errors.Add("pick the city whose capacity or use changes");
             if (result.Errors.Count > 0) return result;
         }
-        var check = Analyze(request.Model);
-        if (check.Errors.Count > 0) { result.Errors.AddRange(check.Errors); return result; }
+        result.Errors.AddRange(Problems(request.Model));
+        if (result.Errors.Count > 0) return result;
+        var good = string.IsNullOrEmpty(request.Good) ? request.Model.Settings.Goods.FirstOrDefault()?.Id ?? "" : request.Good;
+        if (request.Model.Settings.Goods.All(g => g.Id != good)) { result.Errors.Add($"'{good}' is not in the goods list"); return result; }
+        result.Good = good;
 
         var sim = RegionSimulation.From(ToScenario(request.Model));
         if (request.People) PeopleDynamics.Attach(sim);
@@ -176,24 +177,27 @@ public static class Playground
         {
             for (var i = 0; i < request.Periods; i++)
             {
-                if (i == 1) foreach (var id in request.Frozen) sim.Frozen.Add(id); // loaded for period 1, then unloaded
-                if (request.Shock is { } shock && shock.AtPeriod == i + 1) ApplyShock(sim, shock);
+                if (i == 1) foreach (var id in request.Frozen) sim.Frozen.Add(id); // loaded for period 1, then closed
+                if (request.Shock is { } shock && shock.AtPeriod == i + 1) ApplyShock(sim, shock, good);
                 var rec = sim.Step();
                 result.Periods.Add(rec.Period);
                 foreach (var c in cities)
                 {
-                    var s = sim.Signal(c, Resource);
-                    sim.Goods.TryGetValue(RegionSimulation.Key(c, Resource), out var g);
-                    sim.People.TryGetValue(c, out var p);
+                    var s = sim.Signal(c, good);
+                    var city = sim.City(c);
+                    var makes = city.Industries.Values.Any(x => x.Good == good);
+                    var uses = city.Uses.ContainsKey(good);
+                    var people = city.People.Count > 0;
                     result.Metrics["buy"][c].Add(s?.Buy.Applied);
                     result.Metrics["buyTarget"][c].Add(s?.Buy.Target);
                     result.Metrics["sell"][c].Add(s?.Sell.Applied);
-                    result.Metrics["output"][c].Add(g?.Output);
-                    result.Metrics["use"][c].Add(g?.TotalUse);
-                    result.Metrics["capacity"][c].Add(g?.Capacity);
-                    result.Metrics["population"][c].Add(p?.TotalPopulation);
-                    result.Metrics["unemployment"][c].Add(p == null ? null : p.UnemploymentRate * 100);
-                    result.Metrics["commutersIn"][c].Add(p?.CommutersIn);
+                    result.Metrics["output"][c].Add(makes ? city.Output(good) : null);
+                    result.Metrics["use"][c].Add(uses ? city.Use(good) : null);
+                    result.Metrics["capacity"][c].Add(makes ? city.Capacity(good) : null);
+                    result.Metrics["companies"][c].Add(makes ? city.Companies(good) : null);
+                    result.Metrics["population"][c].Add(people ? city.TotalPopulation : null);
+                    result.Metrics["unemployment"][c].Add(people ? city.UnemploymentRate * 100 : null);
+                    result.Metrics["commutersIn"][c].Add(people ? city.CommutersIn : null);
                 }
             }
         }
@@ -201,104 +205,104 @@ public static class Playground
         return result;
     }
 
-    private static void ApplyShock(RegionSimulation sim, SimulationShock shock)
+    private static void ApplyShock(RegionSimulation sim, SimulationShock shock, string good)
     {
-        foreach (var price in sim.Scenario.Manifest.Parameters.ResourcePrices.Where(p => p.ResourceId == Resource))
-            price.WorldProducerPriceIndex *= 1 + shock.WorldPricePercent / 100;
-        if (shock.CityId == null || !sim.Goods.TryGetValue(RegionSimulation.Key(shock.CityId, Resource), out var g)) return;
-        var capacity = 1 + shock.CapacityPercent / 100;   // a fire or a new plant: the space, the plants and their output
-        g.Capacity *= capacity; g.SpaceCapacity *= capacity; g.BaseOutput *= capacity;
+        foreach (var g in sim.Settings.Goods.Where(g => g.Id == good))
+            g.WorldPrice *= 1 + shock.WorldPricePercent / 100;
+        if (shock.CityId == null || !sim.Cities.TryGetValue(shock.CityId, out var city)) return;
+        var capacity = 1 + shock.CapacityPercent / 100;   // a fire or new plants: companies, their buildings and output
+        foreach (var ind in city.Industries.Values.Where(i => i.Good == good))
+        {
+            ind.Companies *= capacity; ind.Space *= capacity; ind.BaseOutput *= capacity;
+        }
         var use = 1 + shock.UsePercent / 100;             // a recession or a boom in what the city uses
-        g.IndustrialUse *= use; g.BaseConsumerUse *= use; g.InitialConsumerUse *= use;
+        if (city.Uses.TryGetValue(good, out var u))
+        {
+            u.BusinessUse *= use; u.HouseholdBaseUse *= use; u.InitialHouseholdUse *= use;
+        }
     }
 
     public static Analysis Analyze(PlaygroundModel model)
     {
         var result = new Analysis();
-        RegionState state;
-        try
-        {
-            state = ToState(model);
-            var problems = RegionStateValidator.Validate(state);
-            if (problems.Count > 0) { result.Errors.AddRange(problems); return result; }
-        }
-        catch (ArgumentException ex) { result.Errors.Add(ex.Message); return result; }
-
+        result.Errors.AddRange(Problems(model));
+        if (result.Errors.Count > 0) return result;
+        var state = ToState(model);
         var engine = new LandedCostEngine();
         try
         {
             foreach (var c in model.Cities)
             {
-                var analysis = new CityAnalysis { Quote = engine.Quote(state, new QuoteRequest { DestCityId = c.Id, ResourceId = Resource }) };
-                var obs = state.Snapshots.First(s => s.CityId == c.Id).Resources.FirstOrDefault();
-                if (obs != null)
+                var snapshot = state.Snapshots.First(s => s.CityId == c.Id);
+                var goods = new Dictionary<string, GoodAnalysis>();
+                foreach (var good in model.Settings.Goods)
                 {
-                    analysis.Demand = DemandRule.Deficit(obs) ?? 0;
-                    var supply = SupplyRule.Evaluate(obs);
-                    analysis.EffectiveOffer = supply.EffectiveOfferPerGameDay;
-                    analysis.SupplyExcluded = supply.ExcludedReason;
-                    analysis.SupplyNote = supply.Note;
+                    var analysis = new GoodAnalysis { Quote = engine.Quote(state, new QuoteRequest { DestCityId = c.Id, ResourceId = good.Id }) };
+                    var obs = snapshot.Resources.FirstOrDefault(r => r.ResourceId == good.Id);
+                    if (obs != null)
+                    {
+                        analysis.Demand = DemandRule.Deficit(obs) ?? 0;
+                        var supply = SupplyRule.Evaluate(obs);
+                        analysis.EffectiveOffer = supply.EffectiveOfferPerGameDay;
+                        analysis.SupplyExcluded = supply.ExcludedReason;
+                        analysis.SupplyNote = supply.Note;
+                    }
+                    goods[good.Id] = analysis;
                 }
-                result.Cities[c.Id] = analysis;
+                result.Cities[c.Id] = goods;
             }
-
-            result.Markets = engine.Markets(state, Resource).Select(m => new PlaygroundMarket
-            {
-                CityId = m.CityId, BasePrice = m.BasePrice, SpareSupply = m.SpareSupply, Slope = m.PremiumSlope, Cap = m.MaxPremium,
-                Premium = m.Premium, GatePrice = m.GatePrice, Load = m.Load, Pressure = m.Pressure,
-                Buyers = m.Buyers.Select(b => new PlaygroundBuyer
+            foreach (var good in model.Settings.Goods)
+                result.Markets[good.Id] = engine.Markets(state, good.Id).Select(m => new PlaygroundMarket
                 {
-                    CityId = b.CityId, Demand = b.Demand, Status = b.Status,
-                    SwitchPrice = double.IsInfinity(b.SwitchPrice) ? null : b.SwitchPrice,
-                }).ToList(),
-            }).ToList();
+                    CityId = m.CityId, BasePrice = m.BasePrice, SpareSupply = m.SpareSupply, Slope = m.PremiumSlope, Cap = m.MaxPremium,
+                    Premium = m.Premium, GatePrice = m.GatePrice, Load = m.Load, Pressure = m.Pressure,
+                    Buyers = m.Buyers.Select(b => new PlaygroundBuyer
+                    {
+                        CityId = b.CityId, Demand = b.Demand, Status = b.Status,
+                        SwitchPrice = double.IsInfinity(b.SwitchPrice) ? null : b.SwitchPrice,
+                    }).ToList(),
+                }).ToList();
         }
         catch (RegionStateException ex)
         {
             result.Errors.AddRange(ex.Problems);
             result.Cities.Clear();
+            result.Markets.Clear();
         }
         return result;
     }
 
-    /// <summary>Converts a built-in scenario into an editable sandbox. Cities without a placement are laid out on a circle.</summary>
+    /// <summary>Converts a built-in scenario into an editable sandbox. Cities are laid out on a circle.</summary>
     public static PlaygroundModel FromScenario(RegionScenario scenario)
     {
         var m = scenario.Manifest;
-        var model = new PlaygroundModel
-        {
-            Costs = m.Parameters.ModeCosts.Select(c => new PlaygroundModeCost { Mode = c.Mode, Fixed = c.FixedCost, PerKm = c.CostPerKm }).ToList(),
-            RegionalPrice = m.Parameters.ResourcePrices.FirstOrDefault(p => p.ResourceId == Resource)?.RegionalProducerPriceIndex ?? 100,
-            WorldPrice = m.Parameters.ResourcePrices.FirstOrDefault(p => p.ResourceId == Resource)?.WorldProducerPriceIndex ?? 128,
-            TariffPercent = m.Parameters.ImportTariffs.FirstOrDefault(t => t.ResourceId == Resource)?.AdValoremPercent ?? 0,
-            // Examples without a scarcity rule open with the sandbox default switched on, so supply and demand matter.
-            ScarcityEnabled = true,
-            ScarcitySlope = m.Parameters.Scarcity?.PremiumSlope ?? DefaultScarcitySlope,
-            ScarcityCap = m.Parameters.Scarcity?.MaxPremium ?? DefaultScarcityCap,
-        };
-
+        var settings = Clone(m.Parameters);
+        // Examples without a scarcity rule open with the sandbox default switched on, so supply and demand matter.
+        settings.Scarcity ??= DefaultSettings().Scarcity;
+        var model = new PlaygroundModel { Settings = settings };
         var latest = scenario.LatestSnapshots.ToDictionary(s => s.CityId);
         var n = m.Cities.Count;
         for (var i = 0; i < n; i++)
         {
             var c = m.Cities[i];
             var angle = Math.PI + 2 * Math.PI * i / Math.Max(1, n);
-            var steel = latest.TryGetValue(c.CityId, out var snapshot) ? snapshot.Resources.FirstOrDefault(r => r.ResourceId == Resource) : null;
-            model.Cities.Add(new PlaygroundCity
+            var city = new PlaygroundCity
             {
                 Id = c.CityId,
                 Name = c.DisplayName,
                 X = Math.Round(500 + 280 * Math.Cos(angle)),
                 Y = Math.Round(350 + 230 * Math.Sin(angle)),
-                Steel = steel == null ? null : new PlaygroundSteel
-                {
-                    Output = steel.RealizedOutputPerGameDay, InputUse = steel.InputUsePerGameDay,
-                    Capacity = steel.CapacityEstimatePerGameDay,
-                },
                 WorldGatewayKm = m.WorldGateways.FirstOrDefault(g => g.CityId == c.CityId)?.DistanceKm,
-            });
+            };
+            if (latest.TryGetValue(c.CityId, out var snapshot))
+                foreach (var r in snapshot.Resources)
+                    city.Goods[r.ResourceId] = new PlaygroundGood
+                    {
+                        Output = r.RealizedOutputPerGameDay, InputUse = r.InputUsePerGameDay,
+                        Capacity = r.CapacityEstimatePerGameDay, Companies = r.ProducerCompanyCount,
+                    };
+            model.Cities.Add(city);
         }
-
         foreach (var l in m.Links)
             model.Links.Add(new PlaygroundLink
             {
@@ -307,9 +311,13 @@ public static class Playground
             });
         return model;
     }
+
+    /// <summary>A deep copy, so editing the sandbox never changes a built-in scenario.</summary>
+    private static ModelParameters Clone(ModelParameters p) =>
+        System.Text.Json.JsonSerializer.Deserialize<ModelParameters>(System.Text.Json.JsonSerializer.Serialize(p))!;
 }
 
-/// <summary>One change during a run: the world price, and one city's capacity and use, scale by a percentage.</summary>
+/// <summary>One change during a run: the world price of the chosen good, and one city's capacity and use of it, scale by a percentage.</summary>
 public sealed class SimulationShock
 {
     public int AtPeriod { get; set; } = 10;
@@ -326,13 +334,16 @@ public sealed class SimulationRequest
     public bool People { get; set; }
     public List<string> Frozen { get; set; } = new();
     public SimulationShock? Shock { get; set; }
+    /// <summary>The good to chart and to apply the change to; empty = the first good.</summary>
+    public string Good { get; set; } = "";
 }
 
 /// <summary>Per metric, per city, one value per period (null when it does not apply). Synthetic, not CS2.</summary>
 public sealed class SimulationResult
 {
-    public static readonly string[] MetricNames = { "buy", "buyTarget", "sell", "output", "use", "capacity", "population", "unemployment", "commutersIn" };
+    public static readonly string[] MetricNames = { "buy", "buyTarget", "sell", "output", "use", "capacity", "companies", "population", "unemployment", "commutersIn" };
     public List<string> Errors { get; set; } = new();
+    public string Good { get; set; } = "";
     public List<int> Periods { get; set; } = new();
     public Dictionary<string, Dictionary<string, List<double?>>> Metrics { get; set; } = new();
 }

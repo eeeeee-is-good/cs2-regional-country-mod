@@ -20,7 +20,7 @@ public class PlaygroundTests
         // The sandbox opens examples with its default scarcity rule on; compare against the engine with the same rule.
         scenario.Manifest.Parameters.Scarcity ??= new ScarcityRule
         {
-            PremiumSlope = Playground.Playground.DefaultScarcitySlope, MaxPremium = Playground.Playground.DefaultScarcityCap,
+            PremiumSlope = Playground.Playground.DefaultSettings().Scarcity!.PremiumSlope, MaxPremium = Playground.Playground.DefaultSettings().Scarcity!.MaxPremium,
         };
         var direct = scenario.ToState();
         var model = Playground.Playground.FromScenario(Simulator.Scenarios.Build(name));
@@ -31,7 +31,7 @@ public class PlaygroundTests
         foreach (var city in direct.Manifest.Cities)
         {
             var expected = engine.Quote(direct, new QuoteRequest { DestCityId = city.CityId, ResourceId = "Steel" });
-            var actual = analysis.Cities[city.CityId].Quote!;
+            var actual = analysis.Cities[city.CityId]["Steel"].Quote!;
             Assert.Equal(expected.SelectedOfferIndex, actual.SelectedOfferIndex);
             Assert.Equal(Prices(expected), Prices(actual));
         }
@@ -45,16 +45,16 @@ public class PlaygroundTests
     {
         var model = Playground.Playground.FromScenario(Simulator.Scenarios.Build("G03"));
         var a = Playground.Playground.Analyze(model);
-        var ironvale = Assert.Single(a.Markets);
+        var ironvale = Assert.Single(a.Markets["Steel"]);
         Assert.Equal("ironvale", ironvale.CityId);
         Assert.Equal(300, ironvale.SpareSupply);
-        Assert.Equal(500, a.Cities["carford"].Demand);
+        Assert.Equal(500, a.Cities["carford"]["Steel"].Demand);
         // Serializable with web defaults (an infinite switch price would throw).
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
         Assert.Contains("\"markets\"", JsonSerializer.Serialize(a, options));
 
-        model.ScarcityEnabled = false;
-        Assert.Empty(Playground.Playground.Analyze(model).Markets);
+        model.Settings.Scarcity = null;
+        Assert.Empty(Playground.Playground.Analyze(model).Markets["Steel"]);
     }
 
     [Fact]
@@ -82,22 +82,22 @@ public class PlaygroundTests
     {
         // A small region drawn from scratch, like a player would: a producer, a consumer, a road between them.
         var model = Playground.Playground.Empty();
-        model.Cities.Add(new PlaygroundCity { Id = "city-1", Name = "Mill", X = 100, Y = 100, Steel = new PlaygroundSteel { Output = 1000, InputUse = 200, Capacity = 900 } });
-        model.Cities.Add(new PlaygroundCity { Id = "city-2", Name = "Town", X = 400, Y = 100, WorldGatewayKm = 50, Steel = new PlaygroundSteel { Output = 0, InputUse = 300, Capacity = 0 } });
+        model.Cities.Add(new PlaygroundCity { Id = "city-1", Name = "Mill", X = 100, Y = 100, Goods = { ["Steel"] = new PlaygroundGood { Output = 1000, InputUse = 200, Capacity = 900 } } });
+        model.Cities.Add(new PlaygroundCity { Id = "city-2", Name = "Town", X = 400, Y = 100, WorldGatewayKm = 50, Goods = { ["Steel"] = new PlaygroundGood { Output = 0, InputUse = 300, Capacity = 0 } } });
         model.Links.Add(new PlaygroundLink { Id = "link-1", A = "city-1", B = "city-2", Mode = TransportMode.Road, DistanceKm = 300, AutoDistance = true });
 
-        var town = Playground.Playground.Analyze(model).Cities["city-2"].Quote!;
+        var town = Playground.Playground.Analyze(model).Cities["city-2"]["Steel"].Quote!;
         var best = town.Offers[town.SelectedOfferIndex!.Value];
         Assert.Equal("city-1", best.OriginCityId);
         Assert.Equal(132, best.LandedPrice!.Value, 9); // 100 + 2 + 0.1 x 300; world is 128 + 7 = 135
 
-        model.TariffPercent = 0;
+        model.Settings.ImportTariffs.Clear();
         model.Links[0].DistanceKm = 400; // 142 > world 135
-        town = Playground.Playground.Analyze(model).Cities["city-2"].Quote!;
+        town = Playground.Playground.Analyze(model).Cities["city-2"]["Steel"].Quote!;
         Assert.Equal(OriginKind.World, town.Offers[town.SelectedOfferIndex!.Value].OriginKind);
 
-        model.TariffPercent = 10; // world 147.8 > 142
-        town = Playground.Playground.Analyze(model).Cities["city-2"].Quote!;
+        model.Settings.ImportTariffs.Add(new ImportTariff { ResourceId = "Steel", AdValoremPercent = 10 }); // world 147.8 > 142
+        town = Playground.Playground.Analyze(model).Cities["city-2"]["Steel"].Quote!;
         Assert.Equal("city-1", town.Offers[town.SelectedOfferIndex!.Value].OriginCityId);
     }
 
@@ -139,7 +139,7 @@ public class PlaygroundTests
         var r = Playground.Playground.Simulate(request);
         foreach (var (city, a) in analysis.Cities)
         {
-            var q = a.Quote!;
+            var q = a["Steel"].Quote!;
             if (q.SelectedOfferIndex == null) continue;
             Assert.Equal(q.Offers[q.SelectedOfferIndex.Value].LandedPrice!.Value, r.Metrics["buyTarget"][city][0]!.Value, 9);
         }

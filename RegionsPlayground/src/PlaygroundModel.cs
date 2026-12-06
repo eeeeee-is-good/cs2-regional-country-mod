@@ -3,25 +3,16 @@ using Regions.Contracts;
 namespace Regions.Playground;
 
 /// <summary>
-/// The sandbox's editable region, as the browser holds it. One resource (Steel) in this version.
-/// Positions are map kilometres; they are a layout, not game coordinates.
-/// The server is stateless: the browser posts the whole model and gets the engine's analysis back.
+/// The sandbox's editable region, as the browser holds it: the cities and links on the map, and every setting of the
+/// model (goods, industries, people groups, transport costs, tariffs, rules). Positions are map kilometres, a layout
+/// only. The server is stateless: the browser posts the whole model and gets the engine's analysis back.
 /// </summary>
 public sealed class PlaygroundModel
 {
     public List<PlaygroundCity> Cities { get; set; } = new();
     public List<PlaygroundLink> Links { get; set; } = new();
-    public List<PlaygroundModeCost> Costs { get; set; } = new();
-    public double RegionalPrice { get; set; } = 100;
-    public double WorldPrice { get; set; } = 128;
-    /// <summary>Import tariff on world steel, percent of the world price. 0 = none.</summary>
-    public double TariffPercent { get; set; }
-    /// <summary>Supply/demand pricing (manifest parameters.scarcity). On by default in the sandbox.</summary>
-    public bool ScarcityEnabled { get; set; } = true;
-    /// <summary>Price rise as a fraction of the producer price per 100% overload.</summary>
-    public double ScarcitySlope { get; set; } = 0.25;
-    /// <summary>Maximum rise as a fraction of the producer price.</summary>
-    public double ScarcityCap { get; set; } = 1.0;
+    /// <summary>Every number of the model. Defaults: RegionDefaults, with scarcity pricing on.</summary>
+    public ModelParameters Settings { get; set; } = Playground.DefaultSettings();
 }
 
 public sealed class PlaygroundCity
@@ -30,18 +21,20 @@ public sealed class PlaygroundCity
     public string Name { get; set; } = "";
     public double X { get; set; }
     public double Y { get; set; }
-    /// <summary>null = this city reports no steel at all.</summary>
-    public PlaygroundSteel? Steel { get; set; }
+    /// <summary>What the city makes and uses, by good id. A good missing here is one the city does not report.</summary>
+    public Dictionary<string, PlaygroundGood> Goods { get; set; } = new();
     /// <summary>Distance from this city's road gate to the world market; null = no world connection.</summary>
     public double? WorldGatewayKm { get; set; }
 }
 
 /// <summary>Per game day. null means unknown, never zero.</summary>
-public sealed class PlaygroundSteel
+public sealed class PlaygroundGood
 {
     public double? Output { get; set; }
     public double? InputUse { get; set; }
     public double? Capacity { get; set; }
+    /// <summary>Companies making this good; null = worked out from capacity and the industry's capacity per company.</summary>
+    public int? Companies { get; set; }
 }
 
 public sealed class PlaygroundLink
@@ -56,11 +49,4 @@ public sealed class PlaygroundLink
     /// <summary>Goods move from A to B only.</summary>
     public bool OneWay { get; set; }
     public bool Broken { get; set; }
-}
-
-public sealed class PlaygroundModeCost
-{
-    public TransportMode Mode { get; set; }
-    public double Fixed { get; set; }
-    public double PerKm { get; set; }
 }
