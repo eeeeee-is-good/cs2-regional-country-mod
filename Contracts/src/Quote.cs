@@ -17,7 +17,8 @@ namespace Regions.Contracts
         public string DestCityId { get; set; } = "";
         public string ResourceId { get; set; } = "";
         public string EngineVersion { get; set; } = "";
-        /// <summary>City offers by city id, then world offers by gateway key.</summary>
+        /// <summary>City offers by city id, then world offers: the destination's own connections by key, then other
+        /// cities' connections it can reach, by city and key.</summary>
         public List<Offer> Offers { get; set; } = new List<Offer>();
         /// <summary>The cheapest eligible offer (ties go to the earlier one); null if none.</summary>
         public int? SelectedOfferIndex { get; set; }
@@ -28,9 +29,13 @@ namespace Regions.Contracts
         public OriginKind OriginKind { get; set; }
         /// <summary>The supplier city; null for world offers.</summary>
         public string? OriginCityId { get; set; }
-        /// <summary>The destination's world connection used; null for city offers.</summary>
+        /// <summary>The world connection used; null for city offers.</summary>
         public string? WorldGatewayEndpointKey { get; set; }
-        /// <summary>Link ids in travel order; empty for world or ineligible offers.</summary>
+        /// <summary>The city whose world connection is used (the destination itself, or a port it can reach); null for
+        /// city offers.</summary>
+        public string? WorldGatewayCityId { get; set; }
+        /// <summary>Link ids in travel order (for world goods, from the port city); empty when ineligible or bought at
+        /// the destination's own world connection.</summary>
         public List<string> Path { get; set; } = new List<string>();
         public bool Eligible { get; set; }
         public ExcludedReason? ExcludedReason { get; set; }

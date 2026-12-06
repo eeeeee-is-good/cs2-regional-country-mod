@@ -30,6 +30,7 @@ namespace Regions.Simulator
             new Entry("G04", "Import tariff of 10% on steel: world steel rises from 140 to 152.80, so Ironvale's 400 km road offer (142) wins. Domestic offers pay no customs.", G04),
             new Entry("G10", "Edge cases: zero and huge distances, a mode with no cost, one-way links and a cycle. No NaN, no infinite loop.", G10),
             new Entry("corridor", "Steel from Ironvale reaches Carford through the transit city Midway (rail then road). Lonepeak is cut off.", Corridor),
+            new Entry("chains", "Supply chains: Greenfield grows grain, Millbrook makes it into food, Ironvale mines ore and makes it into steel, Carford is the port that buys food and steel.", Chains),
         };
 
         private static string Desc(string name) => All.First(e => e.Name == name).Description;
@@ -98,6 +99,31 @@ namespace Regions.Simulator
                 .Gate("oc-air-1", TransportMode.Air).Gate("oc-rail-1", TransportMode.Rail)
                 .Resource("Steel", output: 5000, inputUse: 0, capacity: 5000, producerCompanyCount: 9);
             return s.Publish(Ironvale(), Carford(), loopton, farreach);
+        }
+
+        private static RegionScenario Chains()
+        {
+            var s = new RegionScenario("chains", Desc("chains"))
+                .City("carford", "Carford (port)")
+                .City("greenfield", "Greenfield (farms)")
+                .City("ironvale", "Ironvale (mines, steel)")
+                .City("millbrook", "Millbrook (food)")
+                .WorldGateway("carford", "oc-port", TransportMode.Road, 50)
+                .Link("gm-road", "greenfield", "oc-road", "millbrook", "oc-road", TransportMode.Road, 40)
+                .Link("mc-road", "millbrook", "oc-road", "carford", "oc-road", TransportMode.Road, 60)
+                .Link("mi-road", "millbrook", "oc-road", "ironvale", "oc-road", TransportMode.Road, 120)
+                .Link("ic-rail", "ironvale", "oc-rail", "carford", "oc-rail", TransportMode.Rail, 200);
+            s.Manifest.Parameters = RegionDefaults.Chains();
+
+            var carford = new SyntheticCity("carford").Gate("oc-road", TransportMode.Road).Gate("oc-rail", TransportMode.Rail).Gate("oc-port", TransportMode.Road)
+                .Resource("Steel", 0, 900, null, 0).Resource("Food", 0, 900, null, 0).Resource("Grain", 0, 100, null, 0).Resource("Ore", 0, 0, null, 0);
+            var greenfield = new SyntheticCity("greenfield").Gate("oc-road", TransportMode.Road)
+                .Resource("Grain", 2000, 100, 2400, 6).Resource("Food", 0, 200, null, 0);
+            var ironvale = new SyntheticCity("ironvale").Gate("oc-road", TransportMode.Road).Gate("oc-rail", TransportMode.Rail)
+                .Resource("Ore", 2500, 2000, 3000, 5).Resource("Steel", 1000, 300, 1200, 4).Resource("Food", 0, 300, null, 0);
+            var millbrook = new SyntheticCity("millbrook").Gate("oc-road", TransportMode.Road)
+                .Resource("Food", 1500, 300, 1800, 6).Resource("Grain", 0, 1600, null, 0);
+            return s.Publish(carford, greenfield, ironvale, millbrook);
         }
 
         private static RegionScenario Corridor()

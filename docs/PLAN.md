@@ -12,8 +12,9 @@ economic model plans are in [archive/](archive/).
 | 5. Congestion | **Done** 2026-12-05. Capacities per mode, link and world connection; freight rises with use up to a ceiling; flows and prices solved together (all goods); buying from several sources; congestion shown as its own price part. Sandbox: busy links in red, capacities editable. |
 | 6. People | **Done** 2026-12-05. Regional population pool: the loaded city's newcomers are taken from linked closed cities (or a trickle from abroad), leavers go to linked cities with homes; immigration limit (V-33) and commuters (V-24) as switchable effects; commuter traffic adds to congestion; abroad ledger. |
 | 7. Closed cities and catch-up | **Done** 2026-12-05. On load, the city's save is compared with the mod's estimate: companies leave (V-34) and households move out (V-35) within caps, spread over 3 days, buildings and homes kept; industries that grew get raised demand (V-21); the rest is caught up on later loads. Preview before loading. The people ledger counts catch-up moves once, and the last day's moves are settled on save. |
-| 8. More goods and supply chains | Next |
-| 9-13 | Not started |
+| 8. More goods and supply chains | **Done** 2026-12-05. Industries use inputs (counted as use; their price sets the margin, so a dearer input spreads down the chain); "chains" example with grain, food, ore and steel. Output follows what a producer can sell: unsold surplus is exported when that pays, otherwise producers make what the region buys. World goods come in through any reachable port, so no linked city is cut off. |
+| 9. Long stability runs | Next |
+| 10-13 | Not started |
 
 ## Why
 

@@ -23,11 +23,15 @@ namespace Regions.Mod
         public double Capacity => Companies * CapacityPerCompany;
     }
 
-    /// <summary>What one city uses of one good per day: businesses (follows production) and households (reacts to price).</summary>
+    /// <summary>What one city uses of one good per day: other businesses (fixed), the city's own industries that use it as
+    /// an input (follows their output), and households (react to price).</summary>
     public sealed class GoodUse
     {
         public string Good { get; set; } = "";
+        /// <summary>Use by businesses the model does not simulate; fixed apart from changes made during play.</summary>
         public double BusinessUse { get; set; }
+        /// <summary>Use by the city's own industries as an input (settings: industries' inputsPerUnit).</summary>
+        public double ChainUse { get; set; }
         /// <summary>Household use at the reference price, scaled by spending power.</summary>
         public double HouseholdBaseUse { get; set; }
         /// <summary>HouseholdBaseUse at the start.</summary>
@@ -36,12 +40,15 @@ namespace Regions.Mod
         /// <summary>The price households faced at the start: their use is measured against it.</summary>
         public double? ReferencePrice { get; set; }
 
-        public double Total => BusinessUse + HouseholdUse;
+        public double Total => BusinessUse + ChainUse + HouseholdUse;
     }
 
     /// <summary>
     /// How one city's businesses and households react to the prices they face, one period at a time. Constant
     /// elasticities around reference prices, with a lag and caps (settings: Economy, and each good's PriceSensitivity).
+    /// Industries follow their margin: selling price minus the cost of their inputs, against the same at normal prices,
+    /// so a dearer input cuts output down the chain. Output never exceeds capacity, nor what the city can sell when it
+    /// has no way to export.
     /// SIMULATOR ONLY: in a real loaded city, CS2's own households and companies react, and the engine must never add a
     /// second reaction on top (the engine's demand stays fixed).
     /// </summary>
@@ -49,7 +56,10 @@ namespace Regions.Mod
     {
         /// <param name="buy">Applied price to buy each good (null = nothing reaches the city).</param>
         /// <param name="sell">Applied price the city sells each good at (null = it does not sell).</param>
-        public static void Step(CityModel city, ModelParameters settings, Func<string, double?> buy, Func<string, double?> sell)
+        /// <param name="sellable">Most of a good the city can sell per day (its own use plus what the region buys), or
+        /// null = no limit (it can export the rest).</param>
+        public static void Step(CityModel city, ModelParameters settings, Func<string, double?> buy, Func<string, double?> sell,
+                                Func<string, double?>? sellable = null)
         {
             var r = settings.Economy;
             foreach (var use in city.Uses.Values)
@@ -64,16 +74,45 @@ namespace Regions.Mod
                 use.HouseholdUse += r.Adjustment * (wanted - use.HouseholdUse);
             }
 
+            double ProducerPrice(string good) => settings.Goods.FirstOrDefault(g => g.Id == good)?.ProducerPrice ?? 0;
+            // An input the city makes enough of costs what it sells it at; otherwise what it pays to buy it in.
+            double InputPrice(string good) => city.Output(good) >= city.Use(good)
+                ? sell(good) ?? ProducerPrice(good)
+                : buy(good) ?? sell(good) ?? ProducerPrice(good);
             foreach (var ind in city.Industries.Values)
             {
                 var capacity = ind.Capacity;
                 if (capacity <= 0) { ind.Output = 0; continue; }
-                var basePrice = settings.Goods.FirstOrDefault(g => g.Id == ind.Good)?.ProducerPrice ?? 0;
-                var sellRatio = (sell(ind.Good) ?? basePrice) / Math.Max(basePrice, 1e-9);
-                var wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(sellRatio, 1e-9), r.SupplyElasticity));
+                var basePrice = ProducerPrice(ind.Good);
+                var inputs = settings.Industries.FirstOrDefault(i => i.Id == ind.IndustryId)?.InputsPerUnit ?? new Dictionary<string, double>();
+                var normalMargin = basePrice - inputs.Sum(kv => kv.Value * ProducerPrice(kv.Key));
+                var margin = (sell(ind.Good) ?? basePrice) - inputs.Sum(kv => kv.Value * InputPrice(kv.Key));
+                var ratio = normalMargin > 1e-9 ? margin / normalMargin : (sell(ind.Good) ?? basePrice) / Math.Max(basePrice, 1e-9);
+                var wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(ratio, 1e-9), r.SupplyElasticity));
+                if (sellable?.Invoke(ind.Good) is double most) wanted = Math.Min(wanted, Math.Max(0, most));
+                // An input no offer can bring in is limited to what the city makes of it itself.
+                foreach (var kv in inputs.Where(kv => kv.Value > 0 && buy(kv.Key) == null))
+                    wanted = Math.Min(wanted, city.Output(kv.Key) / kv.Value);
                 var move = r.Adjustment * (wanted - ind.Output);
                 var cap = r.MaxOutputStep * capacity;
                 ind.Output = Math.Max(0, Math.Min(capacity, ind.Output + Math.Max(-cap, Math.Min(cap, move))));
+            }
+            UpdateChainUse(city, settings);
+        }
+
+        /// <summary>What the city's industries use up as inputs today, per good.</summary>
+        public static void UpdateChainUse(CityModel city, ModelParameters settings)
+        {
+            foreach (var use in city.Uses.Values) use.ChainUse = 0;
+            foreach (var ind in city.Industries.Values)
+            {
+                var inputs = settings.Industries.FirstOrDefault(i => i.Id == ind.IndustryId)?.InputsPerUnit;
+                if (inputs == null) continue;
+                foreach (var kv in inputs)
+                {
+                    if (!city.Uses.TryGetValue(kv.Key, out var use)) city.Uses[kv.Key] = use = new GoodUse { Good = kv.Key };
+                    use.ChainUse += ind.Output * kv.Value;
+                }
             }
         }
     }

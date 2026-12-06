@@ -46,9 +46,9 @@ simulator checks the rest (`SettingsCheck`), and both report problems in words.
 
 See `RegionalEngine/src/LandedCostEngine.cs`.
 
-- **Offers:** one per other city that reports the good, plus one per world connection of the destination.
+- **Offers:** one per other city that reports the good; one per world connection of the destination; and one per other city's world connection the destination can reach (world goods come in through that port and travel on inland).
 - **City offer:** producer price + scarcity premium + freight + congestion along the cheapest usable route. No customs between cities.
-- **World offer:** world price + freight to the city + congestion at its world connection + the import tariff (`worldPrice × adValoremPercent / 100 + specificPerUnit`).
+- **World offer:** world price + freight to the port + congestion at its world connection (+ freight and congestion inland, through another city's port) + the import tariff (`worldPrice × adValoremPercent / 100 + specificPerUnit`).
 - **Congestion** (when `parameters.congestion` is set; `Traffic.cs`): every link and world connection has a capacity per day (the link's own, or its mode's). Freight on it is multiplied by `min(maxMultiplier, 1 + alpha × (flow / capacity) ^ power)`: about the same when quiet, 15% dearer at capacity by default, steeply dearer beyond, never above the ceiling. Flows are all goods together. The engine works out flows and prices together: each round every city with a shortage buys from its cheapest offer at the current freight, the goods go on the links of the route, and freight is recalculated; rounds are averaged until flows settle, so a city may buy from more than one place. Solved once per region state and shared by every quote on it.
 - **Freight per link:** `fixedCost + costPerKm × distanceKm`. A link is usable when it is not broken, its mode has a cost, the good can travel by that mode, and both ends are transport connections that list the mode. Utility connections never carry goods.
 - **Spare to sell:** `output − local use`, capped by capacity when capacity is known (`SupplyRule.cs`).
@@ -60,6 +60,9 @@ See `RegionalEngine/src/LandedCostEngine.cs`.
   - A city leans on one supplier at a time; its demand is not split.
 - **Choice:** the cheapest eligible offer; a tie goes to the earlier offer (city offers by id, then world offers by key).
 - **Exclusions,** first reason that applies: `UnknownResource`, then `NoPath` or `ModeIncompatible`, then `UnknownSupply`, then `NoSupply`.
+
+- **Selling price** (applied prices, `SignalPlanner`): a producing city sells at the producer price, or its scarcity price when cities want more than its spare. When part of its surplus finds no buyer in the region and exporting pays more (the world price minus freight to the nearest reachable port, `ExportNetback`), it sells at what exporting fetches.
+- **What a producer makes** (simulator and the mod's closed cities): it follows its margin, the selling price minus what its inputs cost (inputs it makes enough of itself cost its own price), so a dearer input cuts output down the chain. When exporting does not pay, it makes only what its own city uses and the region buys, plus `economy.salesHeadroom`. An input no offer can bring in limits output to what the city makes of it itself.
 
 A quote is a modeled price, never a shipment.
 

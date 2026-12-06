@@ -34,7 +34,8 @@ namespace Regions.Engine
         public string ResourceId { get; set; } = "";
         /// <summary>What the city pays to buy: the landed price of its selected offer.</summary>
         public PriceSignal Buy { get; set; } = new PriceSignal();
-        /// <summary>What a producing city sells at, at its gate: base price plus any scarcity premium. Null target for non-producers.</summary>
+        /// <summary>What a producing city sells at, at its gate: base price plus any scarcity premium, or what exporting
+        /// fetches when part of its surplus finds no buyer in the region. Null target for non-producers.</summary>
         public PriceSignal Sell { get; set; } = new PriceSignal();
     }
 
@@ -78,6 +79,7 @@ namespace Regions.Engine
                 var basePrice = price?.ProducerPrice ?? 0;
                 var maxStep = rule.MaxStepFraction * basePrice;
                 var markets = engine.Markets(state, resourceId).ToDictionary(x => x.CityId, StringComparer.Ordinal);
+                var traffic = engine.Traffic(state);
 
                 foreach (var city in m.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal))
                 {
@@ -85,6 +87,12 @@ namespace Regions.Engine
                     double? buyTarget = q.SelectedOfferIndex is int i ? q.Offers[i].LandedPrice : null;
                     double? sellTarget = markets.TryGetValue(city, out var market) ? market.GatePrice
                         : price != null && IsSurplusSupplier(latest, city, resourceId) ? basePrice : (double?)null;
+                    // Surplus no city in the region buys is exported when the world pays more than the usual price at the
+                    // city's gate (near a port, when the world pays well): then it sells at what exporting fetches. When
+                    // exporting does not pay, producers make only what the region buys instead (ModRuntime.Sellable).
+                    if (sellTarget != null && Unsold(latest, traffic, city, resourceId) > 0
+                        && engine.ExportNetback(state, city, resourceId) is double netback && netback > sellTarget)
+                        sellTarget = netback;
 
                     prev.TryGetValue(city + "\u0000" + resourceId, out var before);
                     var isActive = active == null || active.Contains(city);
@@ -99,6 +107,16 @@ namespace Regions.Engine
                 }
             }
             return next;
+        }
+
+        /// <summary>A city's surplus of a good that no other city in the region buys, per day.</summary>
+        public static double Unsold(IReadOnlyDictionary<string, CitySnapshot> latest, TrafficState traffic, string city, string resourceId)
+        {
+            if (!latest.TryGetValue(city, out var snapshot)) return 0;
+            var obs = snapshot.Resources.FirstOrDefault(r => r.ResourceId == resourceId);
+            if (obs?.RealizedOutputPerGameDay is not double output || obs.InputUsePerGameDay is not double use) return 0;
+            var unsold = output - use - traffic.SalesOf(city, resourceId);
+            return unsold > 1e-6 * Math.Max(1, output) ? unsold : 0;
         }
 
         private static bool IsSurplusSupplier(IReadOnlyDictionary<string, CitySnapshot> latest, string city, string resourceId)

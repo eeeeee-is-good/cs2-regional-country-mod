@@ -130,8 +130,7 @@ namespace Regions.Engine
                     var route = ctx.RouteBetween(s, b.CityId);
                     if (route != null) addOn[s + "\u0000" + b.CityId] = route.Cost;
                 }
-            var world = buyers.ToDictionary(b => b.CityId, b => ctx.GatewaysOf(b.CityId)
-                .Select(g => LandedCostEngine.WorldOffer(ctx, g)).Where(o => o.Eligible)
+            var world = buyers.ToDictionary(b => b.CityId, b => ctx.WorldOffers(b.CityId).Where(o => o.Eligible)
                 .Select(o => o.LandedPrice!.Value).DefaultIfEmpty(double.PositiveInfinity).Min(), StringComparer.Ordinal);
 
             var premium = spare.Keys.ToDictionary(s => s, _ => 0.0, StringComparer.Ordinal);

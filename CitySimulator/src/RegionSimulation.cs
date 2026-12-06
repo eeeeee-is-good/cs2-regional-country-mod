@@ -92,10 +92,12 @@ namespace Regions.Simulator
         {
             var ids = Scenario.Manifest.Cities.Select(c => c.CityId).OrderBy(x => x, StringComparer.Ordinal).ToList();
             var active = new HashSet<string>(ids.Where(c => !Frozen.Contains(c)), StringComparer.Ordinal);
-            Signals = SignalPlanner.Step(Signals, Scenario.ToState(), _engine, active);
+            var state = Scenario.ToState();
+            Signals = SignalPlanner.Step(Signals, state, _engine, active);
 
             foreach (var city in Cities.Values.Where(c => active.Contains(c.CityId)))
-                GoodsDynamics.Step(city, Settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied);
+                GoodsDynamics.Step(city, Settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied,
+                                   g => ModRuntime.Sellable(_engine, state, city, g));
 
             if (PeopleAttached)
                 PeopleDynamics.Step(Cities.Values.Where(c => active.Contains(c.CityId)).ToList(), Scenario.Manifest, (c, g) => Signal(c, g)?.Sell.Applied);
