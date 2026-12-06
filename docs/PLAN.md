@@ -7,8 +7,9 @@ economic model plans are in [archive/](archive/).
 |---|---|
 | 1. Slim down | **Done** 2026-12-05. Tag `full-model-2026-11` keeps the full old model. 1,085 tests pass. |
 | 2. Settings and groups | **Done** 2026-12-05. Every number is a setting (`ModelParameters`, defaults in `RegionDefaults`); goods, industries and people groups are lists; cities are grouped models (`CityModel`); the sandbox has a settings editor and a good selector. |
-| 3. Time and play sessions | Next |
-| 4-13 | Not started |
+| 3. Time and play sessions | **Done** 2026-12-05. `PlaySession`: region clock, one loaded city, play days, save, switch, close, changes; closed cities move on as the mod's estimates; runs on the region folder or in memory. Sandbox: Play panel. |
+| 4. Game stand-in and mod split | Next |
+| 5-13 | Not started |
 
 ## Why
 

@@ -20,8 +20,12 @@ namespace Regions.Simulator
         /// group id.</summary>
         public static void Attach(RegionSimulation sim, IReadOnlyDictionary<string, double>? population = null)
         {
-            var settings = sim.Settings;
-            foreach (var city in sim.Cities.Values)
+            foreach (var city in sim.Cities.Values) Attach(city, sim.Settings, population);
+        }
+
+        /// <summary>Gives one city a population, homes, the jobs not tied to its industries, and room for new companies.</summary>
+        public static void Attach(CityModel city, ModelParameters settings, IReadOnlyDictionary<string, double>? population = null)
+        {
             {
                 foreach (var group in settings.PeopleGroups)
                     city.People[group.Id] = new GroupState
@@ -29,7 +33,7 @@ namespace Regions.Simulator
                         GroupId = group.Id,
                         Population = population != null && population.TryGetValue(group.Id, out var n) ? n : group.DefaultPopulation,
                     };
-                city.Housing = city.TotalPopulation * settings.People.InitialHousingRatio;
+                city.Housing = city.TotalPopulation() * settings.People.InitialHousingRatio;
                 foreach (var g in city.People.Values)
                     g.OtherJobs = Math.Max(0, g.Population * settings.People.InitialEmploymentRate - IndustryJobs(city, settings, g.GroupId));
                 foreach (var ind in city.Industries.Values) ind.Space = ind.Companies * settings.Economy.InitialSpaceRatio;
@@ -59,11 +63,16 @@ namespace Regions.Simulator
             c.CommutersIn = c.CommutersOut = 0;
         }
 
-        internal static void Step(RegionSimulation sim, ISet<string> active)
+        internal static void Step(RegionSimulation sim, ISet<string> active) =>
+            Step(sim.Cities.Values.Where(c => active.Contains(c.CityId)).ToList(), sim.Scenario.Manifest, (c, g) => sim.Signal(c, g)?.Sell.Applied);
+
+        /// <param name="cities">The cities taking part, sorted by id; cities without people are skipped.</param>
+        /// <param name="sellPrice">Applied selling price of (city, good), or null.</param>
+        public static void Step(IReadOnlyList<CityModel> cities, RegionManifest manifest, Func<string, string, double?> sellPrice)
         {
-            var settings = sim.Settings;
+            var settings = manifest.Parameters;
             var r = settings.People;
-            var cities = sim.Cities.Values.Where(c => active.Contains(c.CityId) && c.People.Count > 0).ToList(); // sorted by id
+            cities = cities.Where(c => c.People.Count > 0).OrderBy(c => c.CityId, StringComparer.Ordinal).ToList();
             var byId = cities.ToDictionary(c => c.CityId, StringComparer.Ordinal);
             var groups = settings.PeopleGroups.Select(g => g.Id).ToList();
 
@@ -71,7 +80,7 @@ namespace Regions.Simulator
             foreach (var c in cities) Employment(c, settings);
 
             // Usable direct links between active cities, in link-id order (deterministic).
-            var links = sim.Scenario.Manifest.Links
+            var links = manifest.Links
                 .Where(l => !l.Broken && byId.ContainsKey(l.A.CityId) && byId.ContainsKey(l.B.CityId))
                 .OrderBy(l => l.LinkId, StringComparer.Ordinal).ToList();
 
@@ -99,7 +108,7 @@ namespace Regions.Simulator
                         var ub = gb.Population > 0 ? gb.Unemployed / gb.Population : 0;
                         if (ua <= ub) continue;
                         var n = Math.Min(Math.Min(r.MigrationRate * (ua - ub) * ga.Population, r.MaxMigrationShare * ga.Population),
-                                         Math.Min(ga.Unemployed, b.FreeHousing));
+                                         Math.Min(ga.Unemployed, b.FreeHousing()));
                         if (n <= 0) continue;
                         ga.Population -= n; ga.Unemployed -= n; a.InternalDepartures += n;
                         gb.Population += n; b.InternalArrivals += n;
@@ -112,7 +121,7 @@ namespace Regions.Simulator
             foreach (var c in cities)
                 foreach (var g in c.People.Values)
                 {
-                    var arrive = Math.Min(r.ImmigrationRate * g.Vacancies, c.FreeHousing);
+                    var arrive = Math.Min(r.ImmigrationRate * g.Vacancies, c.FreeHousing());
                     if (arrive > 0)
                     {
                         g.Population += arrive; g.Employed += arrive; g.Vacancies -= arrive; c.InternationalArrivals += arrive;
@@ -131,7 +140,7 @@ namespace Regions.Simulator
                 foreach (var ind in c.Industries.Values)
                 {
                     var basePrice = settings.Goods.FirstOrDefault(x => x.Id == ind.Good)?.ProducerPrice ?? 0;
-                    var sell = sim.Signal(c.CityId, ind.Good)?.Sell.Applied;
+                    var sell = sellPrice(c.CityId, ind.Good);
                     if (ind.Capacity <= 0 || basePrice <= 0) continue;
                     var utilisation = ind.Output / ind.Capacity;
                     if (sell is double s && (s - basePrice) / basePrice > e.EntryPremium && utilisation >= e.EntryUtilisation)

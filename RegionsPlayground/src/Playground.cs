@@ -142,84 +142,57 @@ public static class Playground
         return problems;
     }
 
-    public const int MaxPeriods = 500;
+    public const int MaxDays = 500;
 
     /// <summary>
-    /// Runs the map over time in the synthetic simulator: applied prices step toward the engine's targets and the cities
-    /// react. Frozen cities play period 1, publish, then are closed. Synthetic results, not CS2.
+    /// One play action on a world the browser holds (the server keeps nothing). "start" builds the world from the map;
+    /// "load", "play", "save", "close", "switch" and "change" run a PlaySession on it. Synthetic results, not CS2.
     /// </summary>
-    public static SimulationResult Simulate(SimulationRequest request)
+    public static PlayResponse Play(PlayRequest request)
     {
-        var result = new SimulationResult();
-        if (request.Periods < 1 || request.Periods > MaxPeriods) { result.Errors.Add($"periods must be 1 to {MaxPeriods}"); return result; }
-        if (request.Shock is { } sh)
-        {
-            if (sh.AtPeriod < 1 || sh.AtPeriod > request.Periods) result.Errors.Add($"the change must happen in period 1 to {request.Periods}");
-            foreach (var pct in new[] { sh.WorldPricePercent, sh.CapacityPercent, sh.UsePercent })
-                if (!double.IsFinite(pct) || pct < -100 || pct > 1000) result.Errors.Add("changes must be between -100% and +1000%");
-            if ((sh.CapacityPercent != 0 || sh.UsePercent != 0) && request.Model.Cities.All(c => c.Id != sh.CityId))
-                result.Errors.Add("pick the city whose capacity or use changes");
-            if (result.Errors.Count > 0) return result;
-        }
-        result.Errors.AddRange(Problems(request.Model));
-        if (result.Errors.Count > 0) return result;
-        var good = string.IsNullOrEmpty(request.Good) ? request.Model.Settings.Goods.FirstOrDefault()?.Id ?? "" : request.Good;
-        if (request.Model.Settings.Goods.All(g => g.Id != good)) { result.Errors.Add($"'{good}' is not in the goods list"); return result; }
-        result.Good = good;
-
-        var sim = RegionSimulation.From(ToScenario(request.Model));
-        if (request.People) PeopleDynamics.Attach(sim);
-        var cities = request.Model.Cities.Select(c => c.Id).ToList();
-        foreach (var name in SimulationResult.MetricNames)
-            result.Metrics[name] = cities.ToDictionary(c => c, _ => new List<double?>());
-
+        var response = new PlayResponse();
         try
         {
-            for (var i = 0; i < request.Periods; i++)
+            PlaySession session;
+            if (request.Action == "start")
             {
-                if (i == 1) foreach (var id in request.Frozen) sim.Frozen.Add(id); // loaded for period 1, then closed
-                if (request.Shock is { } shock && shock.AtPeriod == i + 1) ApplyShock(sim, shock, good);
-                var rec = sim.Step();
-                result.Periods.Add(rec.Period);
-                foreach (var c in cities)
+                if (request.Model == null) { response.Errors.Add("start needs the map"); return response; }
+                response.Errors.AddRange(Problems(request.Model));
+                if (response.Errors.Count > 0) return response;
+                var scenario = ToScenario(request.Model);
+                var world = new PlayWorld();
+                session = PlaySession.Start(world.Mod, world.Game, scenario.Manifest, scenario.LatestSnapshots);
+                response.World = world;
+            }
+            else
+            {
+                if (request.World == null) { response.Errors.Add("start first"); return response; }
+                session = new PlaySession(request.World.Mod, request.World.Game);
+                response.World = request.World;
+                switch (request.Action)
                 {
-                    var s = sim.Signal(c, good);
-                    var city = sim.City(c);
-                    var makes = city.Industries.Values.Any(x => x.Good == good);
-                    var uses = city.Uses.ContainsKey(good);
-                    var people = city.People.Count > 0;
-                    result.Metrics["buy"][c].Add(s?.Buy.Applied);
-                    result.Metrics["buyTarget"][c].Add(s?.Buy.Target);
-                    result.Metrics["sell"][c].Add(s?.Sell.Applied);
-                    result.Metrics["output"][c].Add(makes ? city.Output(good) : null);
-                    result.Metrics["use"][c].Add(uses ? city.Use(good) : null);
-                    result.Metrics["capacity"][c].Add(makes ? city.Capacity(good) : null);
-                    result.Metrics["companies"][c].Add(makes ? city.Companies(good) : null);
-                    result.Metrics["population"][c].Add(people ? city.TotalPopulation : null);
-                    result.Metrics["unemployment"][c].Add(people ? city.UnemploymentRate * 100 : null);
-                    result.Metrics["commutersIn"][c].Add(people ? city.CommutersIn : null);
+                    case "load": session.Load(request.City ?? ""); break;
+                    case "save": session.Save(); break;
+                    case "close": session.Close(save: true); break;
+                    case "switch": session.Switch(request.City ?? ""); break;
+                    case "change":
+                        if (request.Change == null) throw new ArgumentException("no change given");
+                        foreach (var pct in new[] { request.Change.WorldPricePercent, request.Change.CapacityPercent, request.Change.UsePercent })
+                            if (!double.IsFinite(pct) || pct < -100 || pct > 1000) throw new ArgumentException("changes must be between -100% and +1000%");
+                        session.Apply(request.Change);
+                        break;
+                    case "play":
+                        if (request.Days < 1 || request.Days > MaxDays) throw new ArgumentException($"days must be 1 to {MaxDays}");
+                        response.Days = session.Play(request.Days);
+                        break;
+                    default: throw new ArgumentException($"unknown action '{request.Action}'");
                 }
             }
+            response.Clock = session.Clock;
         }
-        catch (RegionStateException ex) { result.Errors.AddRange(ex.Problems); }
-        return result;
-    }
-
-    private static void ApplyShock(RegionSimulation sim, SimulationShock shock, string good)
-    {
-        foreach (var g in sim.Settings.Goods.Where(g => g.Id == good))
-            g.WorldPrice *= 1 + shock.WorldPricePercent / 100;
-        if (shock.CityId == null || !sim.Cities.TryGetValue(shock.CityId, out var city)) return;
-        var capacity = 1 + shock.CapacityPercent / 100;   // a fire or new plants: companies, their buildings and output
-        foreach (var ind in city.Industries.Values.Where(i => i.Good == good))
-        {
-            ind.Companies *= capacity; ind.Space *= capacity; ind.BaseOutput *= capacity;
-        }
-        var use = 1 + shock.UsePercent / 100;             // a recession or a boom in what the city uses
-        if (city.Uses.TryGetValue(good, out var u))
-        {
-            u.BusinessUse *= use; u.HouseholdBaseUse *= use; u.InitialHouseholdUse *= use;
-        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { response.Errors.Add(ex.Message); }
+        catch (RegionStateException ex) { response.Errors.AddRange(ex.Problems); }
+        return response;
     }
 
     public static Analysis Analyze(PlaygroundModel model)
@@ -317,33 +290,31 @@ public static class Playground
         System.Text.Json.JsonSerializer.Deserialize<ModelParameters>(System.Text.Json.JsonSerializer.Serialize(p))!;
 }
 
-/// <summary>One change during a run: the world price of the chosen good, and one city's capacity and use of it, scale by a percentage.</summary>
-public sealed class SimulationShock
+/// <summary>Everything a play session keeps: the mod's region data and the stand-in game's saves.</summary>
+public sealed class PlayWorld
 {
-    public int AtPeriod { get; set; } = 10;
-    public double WorldPricePercent { get; set; }
-    public string? CityId { get; set; }
-    public double CapacityPercent { get; set; }
-    public double UsePercent { get; set; }
+    public MemoryRegionStorage Mod { get; set; } = new();
+    public GameSaves Game { get; set; } = new();
 }
 
-public sealed class SimulationRequest
+public sealed class PlayRequest
 {
-    public PlaygroundModel Model { get; set; } = new();
-    public int Periods { get; set; } = 40;
-    public bool People { get; set; }
-    public List<string> Frozen { get; set; } = new();
-    public SimulationShock? Shock { get; set; }
-    /// <summary>The good to chart and to apply the change to; empty = the first good.</summary>
-    public string Good { get; set; } = "";
+    /// <summary>start, load, play, save, close, switch or change.</summary>
+    public string Action { get; set; } = "";
+    /// <summary>The map, for start.</summary>
+    public PlaygroundModel? Model { get; set; }
+    /// <summary>The world returned by the previous action.</summary>
+    public PlayWorld? World { get; set; }
+    public string? City { get; set; }
+    public int Days { get; set; }
+    public RegionChange? Change { get; set; }
 }
 
-/// <summary>Per metric, per city, one value per period (null when it does not apply). Synthetic, not CS2.</summary>
-public sealed class SimulationResult
+public sealed class PlayResponse
 {
-    public static readonly string[] MetricNames = { "buy", "buyTarget", "sell", "output", "use", "capacity", "companies", "population", "unemployment", "commutersIn" };
     public List<string> Errors { get; set; } = new();
-    public string Good { get; set; } = "";
-    public List<int> Periods { get; set; } = new();
-    public Dictionary<string, Dictionary<string, List<double?>>> Metrics { get; set; } = new();
+    public PlayWorld? World { get; set; }
+    public RegionClock? Clock { get; set; }
+    /// <summary>The days just played (play only).</summary>
+    public List<DayRecord> Days { get; set; } = new();
 }

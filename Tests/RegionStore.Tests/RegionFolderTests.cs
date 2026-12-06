@@ -115,3 +115,49 @@ public sealed class RegionFolderTests : IDisposable
         Assert.Equal(RegionJson.ToBytes(second), File.ReadAllBytes(reopened.SignalsPath));
     }
 }
+
+/// <summary>Step 3: a play session runs on the real region folder exactly as it does in memory.</summary>
+public sealed class RegionFolderSessionTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "regions-session-tests-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+
+    private static List<DayRecord> Script(PlaySession play)
+    {
+        var days = new List<DayRecord>();
+        play.Load("ironvale"); days.AddRange(play.Play(8));
+        play.Apply(new RegionChange { Good = "Steel", WorldPricePercent = 30, CityId = "midway", UsePercent = 20 });
+        play.Switch("carford"); days.AddRange(play.Play(8));
+        play.Close();
+        play.Load("midway"); days.AddRange(play.Play(4));
+        return days;
+    }
+
+    [Fact]
+    public void The_same_session_gives_the_same_days_on_disk_and_in_memory()
+    {
+        PlaySession Begin(IRegionStorage storage)
+        {
+            var s = Scenarios.Build("corridor");
+            s.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
+            return PlaySession.Start(storage, new GameSaves(), s.Manifest, s.LatestSnapshots);
+        }
+
+        var folder = RegionFolder.Create(_root, new RegionManifest());
+        var onDisk = Script(Begin(folder));
+        var inMemory = Script(Begin(new MemoryRegionStorage()));
+        Assert.Equal(RegionJson.ToBytes(inMemory), RegionJson.ToBytes(onDisk));
+
+        // What is on disk: the clock, an estimate per city, the published figures and the applied prices.
+        var reopened = RegionFolder.Open(_root);
+        Assert.Equal(("midway", 20), (reopened.ReadClock().Loaded, reopened.ReadClock().Day));
+        Assert.Equal(4, Directory.GetFiles(Path.Combine(_root, "estimates")).Length);
+        Assert.Equal(2, reopened.ReadCities().Single(c => c.CityId == "ironvale").Seq);
+        Assert.Equal(20, reopened.ReadSignals()!.Period);
+        Assert.Equal(reopened.ReadEstimate("carford")!.Output("Steel"), RegionJson.FromBytes<CityModel>(File.ReadAllBytes(reopened.EstimatePath("carford"))).Output("Steel"));
+    }
+}

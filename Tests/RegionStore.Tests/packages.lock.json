@@ -128,6 +128,7 @@
       "Regions.RegionStore": {
         "type": "Project",
         "dependencies": {
+          "Regions.CitySimulator": "[1.0.0, )",
           "Regions.Contracts": "[1.0.0, )",
           "Regions.RegionalEngine": "[1.0.0, )"
         }

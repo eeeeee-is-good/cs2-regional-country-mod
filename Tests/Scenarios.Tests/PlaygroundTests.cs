@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Regions.Contracts;
 using Regions.Engine;
 using Regions.Playground;
+using Regions.Simulator;
 using Xunit;
 
 namespace Regions.ScenarioTests;
@@ -112,97 +113,62 @@ public class PlaygroundTests
         Assert.Equal(JsonSerializer.Serialize(back, options), json);
     }
 
-    private static SimulationRequest Request(string scenario, int periods, bool people = false, params string[] frozen) => new()
+    private static PlayResponse Act(PlayResponse previous, string action, string? city = null, int days = 0, RegionChange? change = null)
     {
-        Model = Playground.Playground.FromScenario(Simulator.Scenarios.Build(scenario)), Periods = periods, People = people, Frozen = frozen.ToList(),
-    };
+        var r = Playground.Playground.Play(new PlayRequest { Action = action, World = previous.World, City = city, Days = days, Change = change });
+        Assert.True(r.Errors.Count == 0, string.Join(" | ", r.Errors));
+        return r;
+    }
+
+    private static PlayResponse Begin(string scenario) =>
+        Playground.Playground.Play(new PlayRequest { Action = "start", Model = Playground.Playground.FromScenario(Simulator.Scenarios.Build(scenario)) });
 
     [Fact]
-    public void Simulation_runs_every_period_for_every_city_and_is_deterministic()
+    public void Play_actions_run_a_session_on_a_world_the_browser_holds()
     {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
-        var r = Playground.Playground.Simulate(Request("G03", 30, people: true));
+        var r = Begin("corridor");
         Assert.Empty(r.Errors);
-        Assert.Equal(Enumerable.Range(1, 30), r.Periods);
-        foreach (var name in SimulationResult.MetricNames)
-            foreach (var city in new[] { "ironvale", "carford" })
-                Assert.Equal(30, r.Metrics[name][city].Count);
-        Assert.All(r.Metrics["population"]["carford"], v => Assert.NotNull(v));
-        Assert.Equal(JsonSerializer.Serialize(r, options), JsonSerializer.Serialize(Playground.Playground.Simulate(Request("G03", 30, people: true)), options));
+        Assert.Equal(0, r.Clock!.Day);
+        r = Act(r, "load", "ironvale");
+        r = Act(r, "play", days: 12);
+        Assert.Equal(12, r.Days.Count);
+        Assert.Equal(("ironvale", 12), (r.Clock!.Loaded, r.Clock.Day));
+        r = Act(r, "switch", "carford");
+        Assert.Equal(12, r.World!.Game.Saves["ironvale"].Day);
+        r = Act(r, "change", change: new RegionChange { Good = "Steel", WorldPricePercent = 50 });
+        r = Act(r, "play", days: 5);
+        Assert.Equal(Enumerable.Range(13, 5), r.Days.Select(d => d.Day));
+        Assert.True(r.Days[^1].Of("carford").Loaded);
     }
 
     [Fact]
-    public void Simulation_starts_from_the_prices_the_map_shows()
+    public void The_world_survives_the_trip_through_the_browser()
     {
-        var request = Request("corridor", 1);
-        var analysis = Playground.Playground.Analyze(request.Model);
-        var r = Playground.Playground.Simulate(request);
-        foreach (var (city, a) in analysis.Cities)
-        {
-            var q = a["Steel"].Quote!;
-            if (q.SelectedOfferIndex == null) continue;
-            Assert.Equal(q.Offers[q.SelectedOfferIndex.Value].LandedPrice!.Value, r.Metrics["buyTarget"][city][0]!.Value, 9);
-        }
-    }
-
-    [Fact]
-    public void Simulation_without_people_has_no_population_and_frozen_cities_stay_put()
-    {
-        var r = Playground.Playground.Simulate(Request("corridor", 20, people: false));
-        Assert.All(r.Metrics["population"].Values.SelectMany(v => v), v => Assert.Null(v));
-
-        var frozen = Playground.Playground.Simulate(Request("corridor", 20, people: true, "midway"));
-        Assert.Empty(frozen.Errors);
-        Assert.Single(frozen.Metrics["population"]["midway"].Distinct());
-        Assert.NotNull(frozen.Metrics["buy"]["midway"][0]);           // it played period 1, so it has a price to keep
-        Assert.Single(frozen.Metrics["buy"]["midway"].Distinct());
-        Assert.Single(frozen.Metrics["output"]["midway"].Distinct());
+        // The browser sends the world back as JSON; playing on from it must equal playing on in memory.
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+        var r = Act(Act(Begin("corridor"), "load", "midway"), "play", days: 10);
+        var copy = new PlayResponse { World = JsonSerializer.Deserialize<PlayWorld>(JsonSerializer.Serialize(r.World, web), web) };
+        var direct = Act(r, "play", days: 10).Days;
+        var viaJson = Act(copy, "play", days: 10).Days;
+        Assert.Equal(JsonSerializer.Serialize(direct, web), JsonSerializer.Serialize(viaJson, web));
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(501)]
-    public void Simulation_rejects_bad_period_counts(int periods)
+    [InlineData("play", null, 5, "load a city first")]
+    [InlineData("play", null, 0, "days must be 1 to 500")]
+    [InlineData("load", "nowhere", 0, "no save for city 'nowhere'")]
+    [InlineData("dance", null, 0, "unknown action 'dance'")]
+    public void Bad_play_actions_are_reported(string action, string? city, int days, string message)
     {
-        Assert.NotEmpty(Playground.Playground.Simulate(Request("G03", periods)).Errors);
+        var r = Playground.Playground.Play(new PlayRequest { Action = action, World = Begin("G03").World, City = city, Days = days });
+        Assert.Contains(r.Errors, e => e.Contains(message));
     }
 
     [Fact]
-    public void Simulation_reports_an_invalid_map()
+    public void An_invalid_map_cannot_start()
     {
-        var request = new SimulationRequest { Model = Playground.Playground.Empty(), Periods = 5 };
-        request.Model.Links.Add(new PlaygroundLink { Id = "link-1", A = "city-1", B = "city-9", Mode = TransportMode.Road, DistanceKm = 5 });
-        Assert.NotEmpty(Playground.Playground.Simulate(request).Errors);
-    }
-
-    [Fact]
-    public void A_world_price_shock_moves_import_prices_gradually()
-    {
-        var request = Request("G01", 40);                       // Carford imports at 140
-        request.Shock = new SimulationShock { AtPeriod = 5, WorldPricePercent = 50 };
-        var r = Playground.Playground.Simulate(request);
-        Assert.Empty(r.Errors);
-        var buy = r.Metrics["buy"]["carford"].Select(v => v!.Value).ToArray();
-        Assert.Equal(buy[0], buy[3], 9);                         // unchanged before the shock
-        Assert.True(buy[^1] > buy[3] + 10);
-        for (var i = 1; i < buy.Length; i++) Assert.True(Math.Abs(buy[i] - buy[i - 1]) <= 2 + 1e-9, $"period {i + 1}");
-    }
-
-    [Fact]
-    public void A_capacity_cut_lowers_output_and_bad_shocks_are_rejected()
-    {
-        var request = Request("G03", 20, people: true);
-        request.Shock = new SimulationShock { AtPeriod = 3, CityId = "ironvale", CapacityPercent = -50, UsePercent = 20 };
-        var r = Playground.Playground.Simulate(request);
-        Assert.Empty(r.Errors);
-        var capacity = r.Metrics["capacity"]["ironvale"];
-        Assert.True(capacity[2] < capacity[1] * 0.6);
-
-        request.Shock = new SimulationShock { AtPeriod = 30 };
-        Assert.NotEmpty(Playground.Playground.Simulate(request).Errors);
-        request.Shock = new SimulationShock { AtPeriod = 3, CapacityPercent = -10 };
-        Assert.NotEmpty(Playground.Playground.Simulate(request).Errors);
-        request.Shock = new SimulationShock { AtPeriod = 3, WorldPricePercent = -150 };
-        Assert.NotEmpty(Playground.Playground.Simulate(request).Errors);
+        var model = Playground.Playground.Empty();
+        model.Links.Add(new PlaygroundLink { Id = "link-1", A = "city-1", B = "city-9", Mode = TransportMode.Road, DistanceKm = 5 });
+        Assert.NotEmpty(Playground.Playground.Play(new PlayRequest { Action = "start", Model = model }).Errors);
     }
 }
