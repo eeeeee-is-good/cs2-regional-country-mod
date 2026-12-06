@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The mod's own logic, the part that will run inside CS2: the grouped city model the mod uses for closed cities,
+    the region clock and storage interface, and the day-by-day mod runtime. It reaches the game only through
+    IGameCity, so the CS2 version later only implements that interface.
+    Pure: no game references, no IO, no clock, no randomness. netstandard2.0 for the game (V-02).
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Regions.Mod</RootNamespace>
+    <AssemblyName>Regions.Mod</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Contracts\Contracts.csproj" />
+    <ProjectReference Include="..\RegionalEngine\RegionalEngine.csproj" />
+  </ItemGroup>
+
+</Project>

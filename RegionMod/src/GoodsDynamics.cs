@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Regions.Contracts;
 
-namespace Regions.Simulator
+namespace Regions.Mod
 {
     /// <summary>One industry in one city: a number of companies making one good. Grouped, never individual companies.</summary>
     public sealed class IndustryState

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Regions.Contracts;
 using Regions.Engine;
+using Regions.Mod;
 
 namespace Regions.Simulator
 {
@@ -73,6 +74,12 @@ namespace Regions.Simulator
 
         public CityModel City(string city) => Cities[city];
 
+        /// <summary>Gives every city a population: the groups' default populations, or <paramref name="population"/> by group id.</summary>
+        public void AttachPeople(IReadOnlyDictionary<string, double>? population = null)
+        {
+            foreach (var city in Cities.Values) PeopleDynamics.Attach(city, Settings, population);
+        }
+
         /// <summary>The industry making <paramref name="good"/> in <paramref name="city"/>.</summary>
         public IndustryState Industry(string city, string good = RegionDefaults.Steel) => Cities[city].Industries.Values.Single(i => i.Good == good);
 
@@ -90,7 +97,8 @@ namespace Regions.Simulator
             foreach (var city in Cities.Values.Where(c => active.Contains(c.CityId)))
                 GoodsDynamics.Step(city, Settings, g => Signal(city.CityId, g)?.Buy.Applied, g => Signal(city.CityId, g)?.Sell.Applied);
 
-            if (PeopleAttached) PeopleDynamics.Step(this, active);
+            if (PeopleAttached)
+                PeopleDynamics.Step(Cities.Values.Where(c => active.Contains(c.CityId)).ToList(), Scenario.Manifest, (c, g) => Signal(c, g)?.Sell.Applied);
 
             foreach (var id in ids.Where(active.Contains))
             {

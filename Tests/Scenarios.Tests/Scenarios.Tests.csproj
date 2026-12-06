@@ -30,4 +30,8 @@
     <Compile Include="..\Shared\TestSupport.cs" Link="Shared\TestSupport.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Using Include="Regions.Mod" />
+  </ItemGroup>
+
 </Project>

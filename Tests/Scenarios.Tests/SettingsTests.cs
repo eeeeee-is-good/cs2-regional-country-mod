@@ -16,7 +16,7 @@ public class SettingsTests
         s.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
         edit?.Invoke(s.Manifest.Parameters);
         var sim = RegionSimulation.From(s);
-        if (people) PeopleDynamics.Attach(sim);
+        if (people) sim.AttachPeople();
         return sim;
     }
 

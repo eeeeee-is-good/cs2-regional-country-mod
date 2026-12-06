@@ -30,6 +30,21 @@ namespace Regions.Contracts
 
         /// <summary>Sorted by EndpointKey.</summary>
         public List<OutsideConnectionInfo> OutsideConnections { get; set; } = new List<OutsideConnectionInfo>();
+
+        /// <summary>People by group (settings: PeopleGroups), sorted by GroupId. Empty = not reported (V-23).</summary>
+        public List<GroupObservation> People { get; set; } = new List<GroupObservation>();
+
+        /// <summary>Homes, counted in people. null = not reported.</summary>
+        public double? Housing { get; set; }
+    }
+
+    /// <summary>One people group in one city. null = not reported.</summary>
+    public sealed class GroupObservation
+    {
+        public string GroupId { get; set; } = "";
+        public double? Population { get; set; }
+        public double? Employed { get; set; }
+        public double? Jobs { get; set; }
     }
 
     /// <summary>One good in one city, per in-game day. A figure is either known and used, or null and ignored.</summary>

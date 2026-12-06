@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Regions.Contracts;
 
-namespace Regions.Simulator
+namespace Regions.Mod
 {
     /// <summary>
     /// Checks the settings the simulator uses (the engine checks the ones it uses itself: goods, transport costs,

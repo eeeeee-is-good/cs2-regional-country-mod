@@ -21,6 +21,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RegionStore.Tests", "Tests\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RegionsPlayground", "RegionsPlayground\RegionsPlayground.csproj", "{D78565A1-AD05-47F7-B5B3-2EBB0B5ABB3C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RegionMod", "RegionMod\RegionMod.csproj", "{E446CD21-7314-4FEA-B3F2-65509C456C45}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -62,6 +64,10 @@ Global
 		{D78565A1-AD05-47F7-B5B3-2EBB0B5ABB3C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{D78565A1-AD05-47F7-B5B3-2EBB0B5ABB3C}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{D78565A1-AD05-47F7-B5B3-2EBB0B5ABB3C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E446CD21-7314-4FEA-B3F2-65509C456C45}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E446CD21-7314-4FEA-B3F2-65509C456C45}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E446CD21-7314-4FEA-B3F2-65509C456C45}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E446CD21-7314-4FEA-B3F2-65509C456C45}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{B4A4860F-C07F-4CEE-A313-5A49E349C88D} = {2175073D-ED11-4EE6-9EC4-337627CF35C2}

@@ -74,6 +74,35 @@ namespace Regions.Contracts
         public double InitialSpaceRatio { get; set; } = 1.5;
     }
 
+    /// <summary>
+    /// What the mod changes in the loaded city, each with an off switch and a maximum size. With an effect off, the loaded
+    /// city behaves as in the unmodded game for that part. Each one needs a verified game hook (docs/GAME_HOOKS.md).
+    /// </summary>
+    public sealed class ModEffects
+    {
+        /// <summary>What the loaded city pays for imports follows the region's price (V-17).</summary>
+        public bool ImportPrices { get; set; } = true;
+        /// <summary>What the loaded city's exports sell for follows the region's price (V-36).</summary>
+        public bool ExportPrices { get; set; } = true;
+        /// <summary>Most the mod moves a price, as a share of the game's own price (1 = anywhere from 0 to double).</summary>
+        public double MaxPriceChange { get; set; } = 1.0;
+    }
+
+    /// <summary>
+    /// How the unmodded game behaves, for the game stand-in that plays the loaded city in the simulator. SIMULATOR ONLY:
+    /// in CS2 the game itself does this. Imports cost the world price, exports fetch the producer price, and people
+    /// arrive from outside whenever there are jobs and homes.
+    /// </summary>
+    public sealed class GameRule
+    {
+        /// <summary>Share of open jobs filled each day by people arriving from outside the city (homes permitting).</summary>
+        public double ImmigrationRate { get; set; } = 0.2;
+        /// <summary>Above this unemployment rate, some of the unemployed leave each day...</summary>
+        public double EmigrationThreshold { get; set; } = 0.10;
+        /// <summary>...this share of them.</summary>
+        public double EmigrationRate { get; set; } = 0.02;
+    }
+
     /// <summary>Jobs, homes, commuting and migration, per period.</summary>
     public sealed class PeopleRule
     {
