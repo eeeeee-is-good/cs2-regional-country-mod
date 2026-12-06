@@ -27,6 +27,8 @@ namespace Regions.Engine
             public Solution(TrafficState traffic) => Traffic = traffic;
             public TrafficState Traffic { get; }
             public Dictionary<string, QuoteContext> Contexts { get; } = new Dictionary<string, QuoteContext>(StringComparer.Ordinal);
+            /// <summary>The route graph at the solved traffic, shared by every good's context.</summary>
+            public RouteGraph? Graph { get; set; }
         }
 
         private readonly ConditionalWeakTable<RegionState, Solution> _solutions = new ConditionalWeakTable<RegionState, Solution>();
@@ -44,7 +46,10 @@ namespace Regions.Engine
             lock (solution.Contexts)
             {
                 if (!solution.Contexts.TryGetValue(resourceId, out var ctx))
-                    solution.Contexts[resourceId] = ctx = QuoteContext.Create(state, resourceId, solution.Traffic);
+                {
+                    solution.Graph ??= new RouteGraph(state.Manifest, state.Snapshots.ToDictionary(x => x.CityId, StringComparer.Ordinal), solution.Traffic.LinkMultiplier);
+                    solution.Contexts[resourceId] = ctx = QuoteContext.Create(state, resourceId, solution.Traffic, solution.Graph);
+                }
                 return ctx;
             }
         }
@@ -96,7 +101,8 @@ namespace Regions.Engine
             if (state == null) throw new ArgumentNullException(nameof(state));
             if (request == null) throw new ArgumentNullException(nameof(request));
 
-            var problems = RegionStateValidator.Validate(state);
+            // A state already solved was validated then (it must not change after it has been quoted): not again per quote.
+            var problems = _solutions.TryGetValue(state, out _) ? new List<string>() : RegionStateValidator.Validate(state);
             var m = state.Manifest;
             if (string.IsNullOrEmpty(request.ResourceId)) problems.Add("request: empty resourceId");
             if (m.Cities != null && !m.Cities.Any(c => string.Equals(c.CityId, request.DestCityId, StringComparison.Ordinal)))
@@ -233,25 +239,28 @@ namespace Regions.Engine
     /// <summary>Everything a quote needs for one good, worked out once: routes, the tariff and scarcity premiums.</summary>
     internal sealed class QuoteContext
     {
-        private readonly Dictionary<string, Route?> _routes = new Dictionary<string, Route?>(StringComparer.Ordinal);
+        private readonly Dictionary<(string From, string To), Route?> _routes = new Dictionary<(string, string), Route?>();
+        private List<WorldGateway>? _gateways;
         private Dictionary<string, double> _premiums = new Dictionary<string, double>(StringComparer.Ordinal);
 
-        private QuoteContext(RegionState state, string resourceId, TrafficState traffic)
+        private QuoteContext(RegionState state, string resourceId, TrafficState traffic, RouteGraph? graph)
         {
             State = state;
             Manifest = state.Manifest;
             ResourceId = resourceId;
             Traffic = traffic;
             Latest = state.Snapshots.ToDictionary(s => s.CityId, StringComparer.Ordinal);
-            Graph = new RouteGraph(Manifest, Latest, traffic.LinkMultiplier);
+            Graph = graph ?? new RouteGraph(Manifest, Latest, traffic.LinkMultiplier);
             Costs = Manifest.Parameters.ModeCosts.ToDictionary(c => c.Mode);
             Good = state.Good(resourceId);
             Tariff = PolicyEvaluator.TariffFor(Manifest, resourceId);
         }
 
-        public static QuoteContext Create(RegionState state, string resourceId, TrafficState traffic)
+        /// <param name="graph">The region's route graph at this traffic, shared by every good (step 9f, speed: it does not
+        /// depend on the good; each good asks it only for the modes it can use). null = built here.</param>
+        public static QuoteContext Create(RegionState state, string resourceId, TrafficState traffic, RouteGraph? graph = null)
         {
-            var ctx = new QuoteContext(state, resourceId, traffic);
+            var ctx = new QuoteContext(state, resourceId, traffic, graph);
             // Scarcity needs routes, the tariff and world offers, so it is solved last.
             ctx.Markets = ScarcityEvaluator.Solve(ctx);
             ctx._premiums = ctx.Markets.ToDictionary(x => x.CityId, x => x.Premium, StringComparer.Ordinal);
@@ -283,24 +292,26 @@ namespace Regions.Engine
         public Route? RouteBetween(string from, string to)
         {
             if (Good == null) return null;
-            var key = from + "\u0000" + to;
+            var key = (from, to);
             if (!_routes.TryGetValue(key, out var route)) _routes[key] = route = Graph.Cheapest(from, to, Good.Weightless ? AnyMode : Good.Modes);
             return route;
         }
 
+        /// <summary>Every world connection, by city id then endpoint key (sorted once per context).</summary>
+        private List<WorldGateway> Gateways => _gateways ??= Manifest.WorldGateways
+            .OrderBy(g => g.CityId, StringComparer.Ordinal).ThenBy(g => g.EndpointKey, StringComparer.Ordinal).ToList();
+
         public IEnumerable<WorldGateway> GatewaysOf(string cityId) =>
-            Manifest.WorldGateways
-                .Where(g => string.Equals(g.CityId, cityId, StringComparison.Ordinal))
-                .OrderBy(g => g.EndpointKey, StringComparer.Ordinal);
+            Gateways.Where(g => string.Equals(g.CityId, cityId, StringComparison.Ordinal));
 
         /// <summary>World offers for a city: through each of its own world connections (listed even when unusable, with
         /// the reason), then through each other city's connection it can reach.</summary>
         public List<Offer> WorldOffers(string dest)
         {
             var offers = GatewaysOf(dest).Select(g => LandedCostEngine.WorldOffer(this, g)).ToList();
-            foreach (var gw in Manifest.WorldGateways.Where(g => !string.Equals(g.CityId, dest, StringComparison.Ordinal))
-                         .OrderBy(g => g.CityId, StringComparer.Ordinal).ThenBy(g => g.EndpointKey, StringComparer.Ordinal))
+            foreach (var gw in Gateways)
             {
+                if (string.Equals(gw.CityId, dest, StringComparison.Ordinal)) continue;
                 var inland = RouteBetween(gw.CityId, dest);
                 if (inland == null) continue;
                 var offer = LandedCostEngine.WorldOffer(this, gw, inland);

@@ -121,35 +121,44 @@ namespace Regions.Engine
             }
             if (spare.Count == 0) return Array.Empty<SupplierMarket>();
 
-            // Freight from each supplier to each buyer, and each buyer's best world price.
-            var addOn = new Dictionary<string, double>(StringComparer.Ordinal);
-            foreach (var s in spare.Keys)
-                foreach (var b in buyers)
+            // Freight from each supplier to each buyer (null: no route), and each buyer's best world price. Kept in arrays
+            // by supplier and buyer index (suppliers in ordinal id order, so a lower index is an earlier offer).
+            var suppliers = spare.Keys.ToList();
+            var spareOf = suppliers.Select(s => spare[s]).ToArray();
+            var addOn = new double?[suppliers.Count, buyers.Count];
+            for (var si = 0; si < suppliers.Count; si++)
+                for (var bi = 0; bi < buyers.Count; bi++)
                 {
-                    if (string.Equals(s, b.CityId, StringComparison.Ordinal)) continue;
-                    var route = ctx.RouteBetween(s, b.CityId);
-                    if (route != null) addOn[s + "\u0000" + b.CityId] = ctx.Good!.Weightless ? 0 : route.Cost;   // weightless: no freight
+                    if (string.Equals(suppliers[si], buyers[bi].CityId, StringComparison.Ordinal)) continue;
+                    var route = ctx.RouteBetween(suppliers[si], buyers[bi].CityId);
+                    if (route != null) addOn[si, bi] = ctx.Good!.Weightless ? 0 : route.Cost;   // weightless: no freight
                 }
-            var world = buyers.ToDictionary(b => b.CityId, b => ctx.WorldOffers(b.CityId).Where(o => o.Eligible)
-                .Select(o => o.LandedPrice!.Value).DefaultIfEmpty(double.PositiveInfinity).Min(), StringComparer.Ordinal);
+            var world = buyers.Select(b => ctx.WorldOffers(b.CityId).Where(o => o.Eligible)
+                .Select(o => o.LandedPrice!.Value).DefaultIfEmpty(double.PositiveInfinity).Min()).ToArray();
 
-            var premium = spare.Keys.ToDictionary(s => s, _ => 0.0, StringComparer.Ordinal);
+            var premium = new double[suppliers.Count];
             for (var round = 0; round < MaxRounds; round++)
             {
-                var next = spare.Keys.ToDictionary(s => s, s => Clear(rule, basePrice, spare[s], Leans(s)) - basePrice, StringComparer.Ordinal);
-                var delta = next.Max(kv => Math.Abs(kv.Value - premium[kv.Key]));
+                var next = new double[suppliers.Count];
+                for (var si = 0; si < suppliers.Count; si++) next[si] = Clear(rule, basePrice, spareOf[si], Leans(si)) - basePrice;
+                var delta = double.NaN;   // the largest change (NaNs skipped, as Enumerable.Max does)
+                for (var si = 0; si < suppliers.Count; si++)
+                {
+                    var d = Math.Abs(next[si] - premium[si]);
+                    if (double.IsNaN(delta) || d > delta) delta = d;
+                }
                 premium = next;
                 if (delta <= 1e-12 * (1 + basePrice)) break;
             }
 
-            return spare.Keys.Select(s =>
+            return suppliers.Select((s, si) =>
             {
-                var leans = Leans(s);
-                var gate = basePrice + premium[s];
+                var leans = Leans(si);
+                var gate = basePrice + premium[si];
                 var market = new SupplierMarket
                 {
                     CityId = s, BasePrice = basePrice, SpareSupply = spare[s], PremiumSlope = rule.PremiumSlope,
-                    MaxPremium = rule.MaxPremium, Premium = premium[s],
+                    MaxPremium = rule.MaxPremium, Premium = premium[si],
                 };
                 double served = 0, marginal = 0;
                 foreach (var l in leans.OrderBy(l => l.Buyer.CityId, StringComparer.Ordinal))
@@ -167,23 +176,23 @@ namespace Regions.Engine
             }).ToList();
 
             // Every buyer this supplier can reach, with the gate price at which it would switch to its next-best option.
-            List<Lean> Leans(string s)
+            List<Lean> Leans(int s)
             {
                 var list = new List<Lean>();
-                foreach (var b in buyers)
+                for (var bi = 0; bi < buyers.Count; bi++)
                 {
-                    if (!addOn.TryGetValue(s + "\u0000" + b.CityId, out var mine)) continue;
-                    var alt = world[b.CityId];
+                    if (!(addOn[s, bi] is double mine)) continue;
+                    var alt = world[bi];
                     var altWinsTie = false; // world offers come after city offers, so a tie with the world goes to the city
-                    foreach (var other in spare.Keys)
+                    for (var other = 0; other < suppliers.Count; other++)
                     {
-                        if (string.Equals(other, s, StringComparison.Ordinal) || !addOn.TryGetValue(other + "\u0000" + b.CityId, out var theirs)) continue;
+                        if (other == s || !(addOn[other, bi] is double theirs)) continue;
                         var price = basePrice + premium[other] + theirs;
-                        var earlier = string.CompareOrdinal(other, s) < 0; // offers are ordered by city id: ties go to the earlier one
+                        var earlier = other < s; // offers are ordered by city id: ties go to the earlier one
                         if (price < alt) { alt = price; altWinsTie = earlier; }
                         else if (price == alt && earlier) altWinsTie = true;
                     }
-                    list.Add(new Lean(b, alt - mine, !altWinsTie));
+                    list.Add(new Lean(buyers[bi], alt - mine, !altWinsTie));
                 }
                 return list;
             }
@@ -193,7 +202,19 @@ namespace Regions.Engine
         private static double Clear(ScarcityRule rule, double basePrice, double spare, List<Lean> leans)
         {
             double SupplyPrice(double q) => basePrice + Premium(basePrice, rule.PremiumSlope, rule.MaxPremium, q, spare);
-            double DemandAt(double p) => leans.Where(l => l.Stays(p)).Sum(l => l.Buyer.Demand);
+            // Plain loops in list order (step 9f, speed): the same sums, added in the same order, as the LINQ they replace.
+            double DemandAt(double p)
+            {
+                double sum = 0;
+                foreach (var l in leans) if (l.Stays(p)) sum += l.Buyer.Demand;
+                return sum;
+            }
+            double DemandAbove(double p)
+            {
+                double sum = 0;
+                foreach (var l in leans) if (l.SwitchPrice > p) sum += l.Buyer.Demand;
+                return sum;
+            }
 
             var candidates = leans.Select(l => l.SwitchPrice).Where(x => !double.IsInfinity(x) && x >= basePrice)
                 .Append(basePrice).Distinct().OrderBy(x => x).ToList();
@@ -202,7 +223,7 @@ namespace Regions.Engine
                 var c = candidates[i];
                 if (SupplyPrice(DemandAt(c)) <= c) return c;
                 // Just above c, the buyers whose switch price is c have left; demand is constant until the next candidate.
-                var open = SupplyPrice(leans.Where(l => l.SwitchPrice > c).Sum(l => l.Buyer.Demand));
+                var open = SupplyPrice(DemandAbove(c));
                 var next = i + 1 < candidates.Count ? candidates[i + 1] : double.PositiveInfinity;
                 if (open < next) return Math.Max(open, c);
             }

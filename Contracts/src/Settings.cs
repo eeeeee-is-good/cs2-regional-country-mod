@@ -276,5 +276,10 @@ namespace Regions.Contracts
         public double TouristSpending { get; set; } = 1.5;
         /// <summary>How much room one visitor takes on a link, in goods per day (for congestion), as PeopleRule.CommuterLoad.</summary>
         public double TripLoad { get; set; } = 0.2;
+        /// <summary>How strongly a city's own shops keep its residents at home: the share who travel is scaled by
+        /// destinations' pull / (destinations' pull + this x the home city's attraction). 0 = everyone who would travel
+        /// does (as in step 9e), so a big city's trips all land on a small neighbour; 1 = home competes like a destination
+        /// next door.</summary>
+        public double HomeWeight { get; set; } = 1.0;
     }
 }

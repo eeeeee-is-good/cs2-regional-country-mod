@@ -79,6 +79,9 @@ namespace Regions.Mod
         /// <summary>The mod's own estimate of a city as it is now (the closed cities move on with the region).</summary>
         CityModel? ReadEstimate(string cityId);
         void WriteEstimate(CityModel city);
+        /// <summary>Step 9f: forgets a city removed from the region: its published figures and the mod's estimate of it.
+        /// Nothing else (the region file is written separately).</summary>
+        void DeleteCity(string cityId);
     }
 
     public sealed class MemoryRegionStorage : IRegionStorage
@@ -105,5 +108,6 @@ namespace Regions.Mod
         public void WriteClock(RegionClock clock) => Clock = clock;
         public CityModel? ReadEstimate(string cityId) => Estimates.TryGetValue(cityId, out var c) ? c : null;
         public void WriteEstimate(CityModel city) => Estimates[city.CityId] = city;
+        public void DeleteCity(string cityId) { Cities.Remove(cityId); Estimates.Remove(cityId); }
     }
 }

@@ -982,7 +982,7 @@ const FIELD_LABELS = {
   tripMaxKm: "Longest trip (km, over a direct link)", distanceDecayKm: "A city this far away draws half as many visitors (km)",
   dayTripSpending: "What a day visitor spends there (units of the visit good)", overnightSpending: "What an overnight visitor spends there, lodging included (units)",
   touristRate: "Tourists from abroad a day, per unit of the city's shop capacity", touristSpending: "What a tourist spends a day, lodging included (units)",
-  tripLoad: "Room one visitor takes on a link (goods per day)",
+  tripLoad: "Room one visitor takes on a link (goods per day)", homeWeight: "How strongly home shops keep residents at home (0 = not at all)",
   capacityPerDay: "Goods per day before it gets crowded",
   salesHeadroom: "Spare a city that cannot export keeps above its sales", alpha: "Extra freight at capacity (0.15 = 15%)",
   power: "How steeply it rises past capacity", maxMultiplier: "Most freight can grow (times normal)",
@@ -1010,7 +1010,7 @@ const TEMPLATES = {
   scarcity: () => ({ premiumSlope: 0.25, maxPremium: 1 }),
   congestion: () => ({ alpha: 0.15, power: 4, maxMultiplier: 4 }),
   visits: () => JSON.parse(JSON.stringify(defaults?.visits ?? { good: "Services", dayTripShare: 0.02, overnightShare: 0.002, tripMaxKm: 100, distanceDecayKm: 50,
-    dayTripSpending: 0.5, overnightSpending: 1.5, touristRate: 0.01, touristSpending: 1.5, tripLoad: 0.2 })),
+    dayTripSpending: 0.5, overnightSpending: 1.5, touristRate: 0.01, touristSpending: 1.5, tripLoad: 0.2, homeWeight: 1 })),
 };
 
 function getPath(path) { return path.split(".").reduce((o, k) => o?.[k], model.settings); }

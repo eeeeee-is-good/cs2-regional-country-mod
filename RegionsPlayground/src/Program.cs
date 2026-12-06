@@ -3,7 +3,12 @@ using Regions.Playground;
 using Regions.Simulator;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+// Step 9f: the play world goes to the browser and back; its sorted dictionaries keep their ordinal order.
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    o.SerializerOptions.Converters.Add(new Regions.Store.OrdinalSortedDictionaryConverter());
+});
 var app = builder.Build();
 
 // Local only: the sandbox has no authentication and is meant for the developer's own machine.

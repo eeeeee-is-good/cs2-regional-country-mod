@@ -14,19 +14,34 @@ namespace Regions.Mod
         public static List<string> Problems(ModelParameters s)
         {
             var p = new List<string>();
-            if (s.Industries == null || s.PeopleGroups == null || s.Economy == null || s.People == null || s.Goods == null)
-            {
-                p.Add("settings: a required list or block is missing");
-                return p;
-            }
+            if (s == null) return new List<string> { "settings are missing" };
+            // Step 9f: every block the model reads must be there (a region file can say null); each one is named.
+            foreach (var (name, block) in new (string, object?)[]
+                     {
+                         ("goods", s.Goods), ("industries", s.Industries), ("peopleGroups", s.PeopleGroups), ("modeCosts", s.ModeCosts),
+                         ("importTariffs", s.ImportTariffs), ("prices", s.Prices), ("economy", s.Economy), ("people", s.People),
+                         ("effects", s.Effects), ("catchUp", s.CatchUp), ("game", s.Game),
+                     })
+                if (block == null) p.Add($"{name} is missing (null); remove the line to get the defaults");
+            foreach (var (name, list) in new (string, IEnumerable<object?>?)[]
+                     {
+                         ("goods", s.Goods), ("industries", s.Industries), ("peopleGroups", s.PeopleGroups), ("modeCosts", s.ModeCosts),
+                         ("importTariffs", s.ImportTariffs),
+                     })
+                if (list != null && list.Any(x => x == null)) p.Add($"{name}: an entry is empty (null)");
+            if (p.Count > 0) return p;
 
             void NonNegative(string name, double v) { if (!(v >= 0) || double.IsInfinity(v)) p.Add($"{name} must be a number >= 0, got {v}"); }
             void Share(string name, double v) { if (!(v >= 0 && v <= 1)) p.Add($"{name} must be between 0 and 1, got {v}"); }
+            void Days(string name, int v) { if (v < 0) p.Add($"{name} must be a whole number of days >= 0, got {v}"); }
 
             var goods = new HashSet<string>(s.Goods.Select(g => g.Id), StringComparer.Ordinal);
             foreach (var g in s.Goods)
             {
-                NonNegative($"goods[{g.Id}].priceSensitivity", g.PriceSensitivity);
+                // Above 10, a 1% fall in price would raise households' use by more than 10%, and a large fall makes it
+                // explode (use x price ratio ^ -sensitivity). 0 = not at all (food), 1 = a lot (luxuries).
+                if (!(g.PriceSensitivity >= 0 && g.PriceSensitivity <= MaxPriceSensitivity))
+                    p.Add($"goods[{g.Id}].priceSensitivity must be between 0 and {MaxPriceSensitivity}, got {g.PriceSensitivity}");
                 NonNegative($"goods[{g.Id}].householdUsePerPerson", g.HouseholdUsePerPerson);
                 if (g.ExportPrice is double export) NonNegative($"goods[{g.Id}].exportPrice", export);
                 if (g.HouseholdUsePerPerson > 0 && g.Stage != GoodStage.Finished && g.Stage != GoodStage.Service)
@@ -51,6 +66,8 @@ namespace Regions.Mod
                 if (string.IsNullOrEmpty(i.Id) || !industries.Add(i.Id)) p.Add($"industries[{i.Id}]: empty or duplicate id");
                 if (!goods.Contains(i.Good)) p.Add($"industries[{i.Id}]: makes '{i.Good}', which is not in the goods list");
                 NonNegative($"industries[{i.Id}].capacityPerCompany", i.CapacityPerCompany);
+                if (i.JobsPerUnit == null) p.Add($"industries[{i.Id}].jobsPerUnit is missing (null); use {{}} for none");
+                if (i.InputsPerUnit == null) p.Add($"industries[{i.Id}].inputsPerUnit is missing (null); use {{}} for none");
                 foreach (var kv in i.JobsPerUnit ?? new Dictionary<string, double>())
                 {
                     if (!groups.Contains(kv.Key)) p.Add($"industries[{i.Id}].jobsPerUnit: '{kv.Key}' is not a people group");
@@ -97,9 +114,20 @@ namespace Regions.Mod
             Share("people.emigrationThreshold", r.EmigrationThreshold);
             Share("people.emigrationRate", r.EmigrationRate);
             NonNegative("people.unemployedSpending", r.UnemployedSpending);
+            NonNegative("people.commuterLoad", r.CommuterLoad);
+            NonNegative("effects.maxPriceChange", s.Effects.MaxPriceChange);
+            Share("catchUp.maxCompanyShare", s.CatchUp.MaxCompanyShare);
+            Share("catchUp.maxHouseholdShare", s.CatchUp.MaxHouseholdShare);
+            Days("catchUp.spreadDays", s.CatchUp.SpreadDays);
+            Days("catchUp.demandBoostDays", s.CatchUp.DemandBoostDays);
+            Share("game.immigrationRate", s.Game.ImmigrationRate);
+            Share("game.emigrationThreshold", s.Game.EmigrationThreshold);
+            Share("game.emigrationRate", s.Game.EmigrationRate);
             if (s.Visits is VisitRule v)
             {
-                if (!string.IsNullOrEmpty(v.Good) && !goods.Contains(v.Good))
+                // The default visit good missing is a region from before steps 9d/9e (no shops' services): no visiting, as
+                // VisitRule says. Any other name that is not a good is a typo, and reported.
+                if (!string.IsNullOrEmpty(v.Good) && !goods.Contains(v.Good) && v.Good != RegionDefaults.Services)
                     p.Add($"visits.good: '{v.Good}' is not in the goods list (leave it empty for no visiting)");
                 Share("visits.dayTripShare", v.DayTripShare);
                 Share("visits.overnightShare", v.OvernightShare);
@@ -111,10 +139,14 @@ namespace Regions.Mod
                 NonNegative("visits.touristRate", v.TouristRate);
                 NonNegative("visits.touristSpending", v.TouristSpending);
                 NonNegative("visits.tripLoad", v.TripLoad);
+                NonNegative("visits.homeWeight", v.HomeWeight);
             }
-            if (s.Game != null && !(s.Game.ImportVolumeThreshold > 0 && !double.IsInfinity(s.Game.ImportVolumeThreshold)))
+            if (!(s.Game.ImportVolumeThreshold > 0 && !double.IsInfinity(s.Game.ImportVolumeThreshold)))
                 p.Add($"game.importVolumeThreshold must be a number > 0, got {s.Game.ImportVolumeThreshold}");
             return p;
         }
+
+        /// <summary>The largest goods' priceSensitivity accepted (see Problems).</summary>
+        public const double MaxPriceSensitivity = 10;
     }
 }

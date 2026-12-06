@@ -18,7 +18,7 @@ economic model plans are in [archive/](archive/).
 | 9c. Finished goods and longer chains | **Done** 2026-12-05. Goods have a stage (raw, part, finished; not set = as before). People buy finished goods only: population x use per person (a setting per good), then following spending and price; raw goods and parts are factories' inputs plus other business use. "chains" example: grain -> food, ore -> steel, oil -> plastics, cars from steel and plastics, five cities with people, balanced on day 0. The world always buys exports, at the good's fixed export price (default its producer price, no freight off, as CS2 1.7.0f1 does); only a city with no route to a port makes just what the region buys. The game's export price is fixed, so the mod's export-price effect only reports; its import effect moves the game's import price toward the region's, within maxPriceChange and never below the good's fixed price (V-17); the game's own import price rises with a city's imports, in the stand-in too. Cost passes down the chain (tested: a steel tariff, a jammed plastics road: fewer, dearer cars); the sandbox shows each input's cost per unit made. Fixed a cycle: a factory using all of an input its city makes saw its input price jump between its own and the import price; now it pays a mix. 20 random regions with three-step chains and people pass the long runs; swings do not grow up a chain. 1,668 tests pass. |
 | 9d. Commercial, office and demand | **Done** 2026-12-06 (simulator only: in the game the mod only reads zoned land and demand, V-37 and V-38, and never writes the demand bars). Every industry has a zone (extraction, industrial, commercial, office) and a city has zoned land per zone; companies open only into free land of their own zone, where that zone's demand is positive: industry for **local** demand only (as CS2; a neighbour's shortage or a dear export no longer grows it), shops for residents' spending, offices where office services are wanted and graduates are free, extractors whenever a lot is free. Local jobs are city services (0.3 per home; they stay when people leave, replacing the 9b ratchet), shops that sell a local "services" good and follow spending with a lag, and other local businesses. Office services are weightless: no freight, no traffic, tariffs apply, traded with the world. Each city has an estimated demand figure per zone (R, C, I, O, -100 to 100) in the day records and its snapshot; the sandbox shows them as bars, zoned against built land, and zoning per zone in "Make a change". "chains" has shops everywhere and offices in Carford and Ironvale, balanced on day 0 with demand at 0. 1,690 tests pass. |
 | 9e. Visiting | **Done** 2026-12-06 (simulator only: in the game the mod only reads visiting, V-42, and never creates visitors). Residents take day trips (2% a day) and overnight stays (0.2%) to linked cities within 100 km, split by pull (a city's shops' capacity, halved at 50 km), and tourists come from abroad (1% of a city's shops' capacity a day). What they spend on the shops' services moves from home to the visited city, so shop sales, shop jobs and commercial demand follow; between the region's cities nothing is made or lost, and nobody moves (populations, the people ledger and catch-up are unchanged). Visitors take room on links like commuters, so busy tourist routes make freight dearer. The loaded city's tourists and residents' trips out are the game's own; the mod reads the trips out (`CitySnapshot.visits`, estimates) and credits the closed cities they reach. Sandbox: visitors in and out and tourists per city, visitors on links, chart, settings. Random staged regions get random visiting. 1,701 tests pass. |
-| 9f. Testing pass | Not started |
+| 9f. Testing pass | **Done** 2026-12-06. Every setting at 0, 1e9, -1, NaN and infinity (836 cases, by reflection) is refused by name or plays a year sanely; everything on for three game years with the people ledger checked daily; one day with 20 cities 857 -> about 140 ms (same results to the last bit); the mod's files written mid-game, read back and continued give byte-identical days, damaged files fail with their name and write nothing; a 200,000 metro beside a 3,000 town; cities added and removed, an older save, a new empty city, bulldozing and de-zoning (decisions below). Fixed: sorted dictionaries read back in culture order (results drifted after a file round trip), null lists in damaged files crashed later, unchecked settings (max price change, commuter load, catch-up, game rates, null blocks, huge price sensitivity), a free good (price 0) stopped its industry, catch-up lost up to half a person per load; the mod now checks the settings every day. Visitors: a town of 3,000 next to a city of 200,000 got 4,400 visitors a day, so home shops now compete with destinations (`visits.homeWeight`, 1; 0 = as in 9e). Price flicker with scarcity and congestion: investigated, left. 1,790 tests pass (was 1,701; suite about 3.5 minutes; the three-year runs carry [Trait("Category", "Long")], skip them with `dotnet test --filter "Category!=Long"`). |
 | 10. Find the game hooks | **Done** 2026-12-05 (code reading; runtime checks are in steps 11-13). The game had updated to **1.7.0f1**; every row was re-read there ([GAME_HOOKS.md](GAME_HOOKS.md)). Found without Harmony: import prices per good through the connections' `TradeCost.m_BuyCost` (V-17, only upward from the fixed price), immigration limit by pausing `HouseholdSpawnSystem` (V-33), companies and households leaving through the game's own `MovingAway` (V-34, V-35), raised demand by writing the per-good company demand (V-21, fills empty buildings), commuters readable per gate and addable at a gate (V-24); zoned land, demand per zone, tourists and use per good can be read (V-37 to V-42). **Not found: a city-local export price (V-36 false)**, so export prices are information only. Contradicts the simulator: prices are fixed and global, imports get dearer the more a city imports, the world buys every export at the fixed price with no freight off, industry grows only for local demand. |
 | 11-13 | Not started |
 
@@ -265,13 +265,58 @@ information only, see 9c).*
      staged regions get random visiting from their own generator; the year-of-play and swing tests pass. Changed: the
      "chains" balance test holds the shops' sales to 5% (visiting moves them up to 3.4%), and the zones "Try this"
      numbers (Greenfield 10,360 people, 59 shops, demand 95 without free lots).
-9f. **Testing pass.** Not started.
-   - Settings at extremes (0, huge, nonsense): rejected clearly, or still stable.
-   - Everything on together over long runs with many switches.
-   - The speed of one day with 15-20 cities and all goods.
-   - The mod's files written, read back and continued give identical results; damaged or old files fail safely.
-   - Very different city sizes; adding or removing a city; loading an older save; a new empty city; the player
-     bulldozing an industry or de-zoning land.
+9f. **Testing pass.** **Done** 2026-12-06. What was tested (new test classes in brackets):
+   - Settings at extremes (`SettingsExtremesTests`): every number in the settings, found by reflection in a fixed order
+     (goods, industries with their jobs and inputs, people groups, mode costs, tariffs, scarcity, congestion, prices,
+     economy, people, visits, effects, catch-up, game: 168 numbers, 836 cases), set to 0, 1e9, -1, NaN and infinity in "chains" as
+     the sandbox opens it, through `Playground.Play`. Below 0, NaN and infinity must be refused by name before anything
+     runs; 0 and 1e9 refused by name or played for a year (with a switch half way) with every number finite and not
+     negative, prices under the dearest offer any route could make, output within capacity. Plus 30 list and reference
+     cases (missing blocks, empty lists, a good no industry makes, an industry whose good is missing, a people group
+     removed, unknown inputs, duplicates, an industry using its own good, a good with no modes).
+   - Everything on (`EverythingOnTests`, 8-city `BigRegions` with every good, scarcity, congestion, tariffs, visiting,
+     catch-up): 4 seeds x 3 game years, random play order and changes (zoning down too); every day and every switch the
+     people ledger balances (the region's people change only through flows abroad), prices stay under 20x their base,
+     people stay in homes and homes on zoned land; deterministic.
+   - Speed (`SpeedTests`): one played day with 15 cities and 9 goods took 310 ms, with 20 cities 857 ms; now about 70
+     and 140 ms (smoke bound 2 s). Same results to the last bit (checked with fingerprints of 18 long runs before and
+     after): routes from a city searched once to every city and kept, one route graph per round shared by every good,
+     the scarcity market in arrays with plain loops, a solved state not validated again per quote.
+   - The mod's files (`StorageRoundTripTests`): written mid-game (a city loaded, catch-up under way), read back and
+     continued, four regions with mixed-case city and group ids give byte-identical days; 19 kinds of damage (cut off,
+     empty, not JSON, wrong type, unknown field, null list or block, another city's file, a newer version) fail with a
+     `RegionFolderException` naming the file and change no file; files stripped of everything added in 9b-9e load with
+     defaults and play on; a state that is not finite is never written.
+   - City sizes (`CitySizesTests`): a 200,000-person metro and a 3,000-person town, 30 km apart: the town keeps within
+     its departure cap and its zoning (grows to its zoned 3,780 and stops), prices bounded, people balanced.
+   - Region changes (`RegionChangesTests`): see the decisions below.
+   - Price flicker: not fixed (see the decisions).
+   Bugs found and fixed:
+   - Read back from the region folder, every sorted dictionary used the culture's string order instead of ordinal
+     (System.Text.Json makes a new one): with mixed-case ids ("Bay", "acre") the model then visited cities and groups in
+     another order and results differed in the last bits, and could differ between machines. Fixed: RegionJson reads them
+     ordinal (`OrdinalSortedDictionaryConverter`, also used by the sandbox's web JSON).
+   - A damaged or hand-edited file with a null list or block ("people": null, "economy": null) loaded and crashed later
+     with a NullReferenceException; an estimate holding another city's id was taken; a newer file was read. Fixed: the
+     region folder checks nulls, the file's city and its version on read, reports every problem as a RegionFolderException
+     with the file's path, and serialises before it writes (a NaN never replaces a good file).
+   - Unchecked settings: effects.maxPriceChange (NaN made the loaded city's prices NaN), people.commuterLoad,
+     catchUp.*, game.immigrationRate/emigrationThreshold/emigrationRate, missing (null) blocks and jobs or inputs
+     (NullReferenceException), goods' priceSensitivity 1e9 (households' use became infinite at the first price fall).
+     Fixed in SettingsCheck (every message names the setting; priceSensitivity at most 10), and the mod itself now runs
+     SettingsCheck when a region starts, a city loads and every day, and refuses (RegionStateException) before writing
+     anything. The default visit good missing from an older region (no "Services" good) means no visiting, as VisitRule
+     says, and is not refused.
+   - A good with a producer price of 0: the industry making it read its margin as 0 / a tiny price and stopped, and its
+     households, a price of 0 against a reference of 0, reacted as to a huge change (in "chains" with free food,
+     Millbrook's food plant stopped and its households' food use fell from 500 to about 2 in 60 days). A price that was
+     0 and stays 0 is now no change.
+   - The people ledger lost up to half a person per group at each load: catch-up dropped what was left under half a
+     person, and newcomers still owed under half a person when the city closed. Now carried to the next load.
+   Still needs the game (steps 11-13): whether System.Text.Json and the region folder work inside CS2 (V-03, V-05);
+   how long a day takes there and whether it must run off the main thread (about 140 ms for 20 cities here); how the
+   mod knows which save a city is, and that a loaded save is older than the region (V-15), and how a player adds or
+   removes a city in the game; what the game's own trips and tourists look like next to a much bigger city (V-42).
 
 ### In the game
 
@@ -329,6 +374,44 @@ only shows information in the panel and doesn't change the game.**
 - **Migration:** a limited regional population pool. **Commuting:** kept, for traffic.
 - **Closed cities:** simulated while closed. **Catch-up at load:** companies leave and households move out, capped;
   buildings stay.
+- **Region changes** (2026-12-06, step 9f; `ModRuntime.AddCity`/`RemoveCity`, `PlaySession.AddCity`/`RemoveCity`):
+  - *A city added to a region in progress* joins as it reports itself, published as of today, with its links and world
+    connections. Its people come into the region with it (not migrants, not from abroad); the mod's estimate starts
+    from its figures (default populations if it reports none); nothing to catch up. Refused with nothing written if
+    its id is taken or the region would not be valid. Allowed while another city is loaded: trade starts the next day.
+  - *A city removed* (closed cities only: close it first) takes its links, world connections, published figures,
+    estimate, prices and what the clock holds for it (catch-up left over, migrant offers, commuters and visitors on its
+    links). Its people leave the region with it (not emigrants). Its save is the player's and is never touched.
+  - *An older save loaded* (day 30 while the region is at day 200) is caught up like any load: towards the mod's
+    estimate, within the catch-up caps per load, the rest on later loads. The mod does not try to tell an old save from a
+    new one (the figures say nothing about it until save identity is verified, V-15).
+  - *A brand-new, empty city* joins with no people and no industry and breaks nothing. Closed, it never changes (a
+    closed city never zones). In the stand-in, homes follow open jobs and city services follow homes, so a city with no
+    homes and no jobs stays empty even when zoned; one with a few people grows slowly on what the player zones
+    (`RegionChange.HomesAdded`: zoning in people, since a percentage of nothing is nothing). In CS2 the game starts a
+    city itself; the stand-in does not model founding one.
+  - *The player bulldozes the loaded city's only industry*: its companies go to 0 and it never comes back by itself
+    (a city does not start an industry it does not have); its workers become unemployed, some leave, the city shrinks
+    and holds; buyers turn to other cities or the world.
+  - *De-zoning below what is built* demolishes nothing (homes and companies stay); there is simply no free land, so
+    nothing grows until the player zones again.
+- **Settings ranges** (2026-12-06, step 9f): every number in the settings must be finite and not negative; a good's
+  priceSensitivity is at most 10 (above it a small price fall makes households' use explode). The mod checks the
+  settings every day and stops with the reasons rather than run on settings it cannot use.
+- **Price flicker in congested regions with scarcity: left as it is** (2026-12-06, step 9f). Seen in about a third of the
+  random regions with one city loaded for 400 days: a supplier's price steps up and down by about one price step a day
+  (a swing of up to 7.6% of the price in seed 8 of the chain regions). It needs both scarcity and congestion (with
+  either off it disappears): the scarcity price is the marginal buyer's switch price, a step function of the freight,
+  and the freight comes from a traffic solution that is only approximate each day. Tried: 200 solver rounds instead of
+  40 (total movement down about a quarter, five times slower); starting each day's traffic from yesterday's (warm start,
+  half weight: down about a tenth, some regions worse). Neither is worth its cost, so both were taken out and the
+  swing test keeps its tolerance (it checks that swings do not grow). Damping the target would change how every price
+  moves, so it was not tried. Open.
+- **Visitors to a small town next to a big city** (2026-12-06, step 9f). A 3,000-person town that was the only city near a
+  200,000-person metro got about 4,400 visitors a day, more than its people: trips went to the cities in reach whatever
+  their size. Decided: home competes with the destinations (`visits.homeWeight`, default 1), for closed cities and for
+  the loaded city's trips the mod credits; the rest stay home or leave the region. The town now gets a few dozen a day.
+  0 restores step 9e's behaviour.
 
 **Still ruled out:**
 - shipping actual goods between saves;

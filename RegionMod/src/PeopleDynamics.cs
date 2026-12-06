@@ -505,7 +505,13 @@ namespace Regions.Mod
                 var destinations = Destinations(c.CityId);
                 if (destinations.Count == 0 || !c.Uses.TryGetValue(good.Id, out var home)) continue;
                 var residents = c.TotalPopulation();
-                var (day, night) = (residents * Math.Max(0, rule.DayTripShare), residents * Math.Max(0, rule.OvernightShare));
+                // Home competes with the destinations: residents of a city with far more shops than its neighbours mostly
+                // stay home, so a big city's trips don't all land on a small town (found in step 9f: 4,400 visitors a day
+                // to a town of 3,000 next to a city of 200,000).
+                var away = destinations.Sum(d => d.Pull);
+                var stay = Math.Max(0, rule.HomeWeight) * Attraction(c, good.Id);
+                var travel = away + stay > 0 ? away / (away + stay) : 1;
+                var (day, night) = (residents * Math.Max(0, rule.DayTripShare) * travel, residents * Math.Max(0, rule.OvernightShare) * travel);
                 var spending = day * Math.Max(0, rule.DayTripSpending) + night * Math.Max(0, rule.OvernightSpending);
                 if (!(day + night > 0)) continue;
                 // Residents can spend away only what they spend at all.
@@ -520,7 +526,13 @@ namespace Regions.Mod
             {
                 if (byId.ContainsKey(t.FromCityId)) continue;   // a city here makes its own trips
                 var destinations = Destinations(t.FromCityId);
-                if (destinations.Count > 0) Spread(destinations, Math.Max(0, t.DayTrips), Math.Max(0, t.OvernightStays), rule, good.Id, visitorsByLink);
+                if (destinations.Count == 0) continue;
+                // As for the region's own cities, home competes: only this share of the trips is credited here; the rest
+                // went beyond the region (the game sends Travel trips to outside connections).
+                var away = destinations.Sum(d => d.Pull);
+                var stay = Math.Max(0, rule.HomeWeight) * Math.Max(0, t.HomeAttraction);
+                var share = away + stay > 0 ? away / (away + stay) : 1;
+                Spread(destinations, Math.Max(0, t.DayTrips) * share, Math.Max(0, t.OvernightStays) * share, rule, good.Id, visitorsByLink);
             }
         }
 
@@ -585,5 +597,8 @@ namespace Regions.Mod
         public string FromCityId { get; set; } = "";
         public double DayTrips { get; set; }
         public double OvernightStays { get; set; }
+        /// <summary>The home city's own attraction (its shops' capacity for the visit good): with visits.homeWeight, only
+        /// part of its trips go to the region's cities, the rest leave the region.</summary>
+        public double HomeAttraction { get; set; }
     }
 }
