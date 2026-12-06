@@ -82,6 +82,9 @@ namespace Regions.Contracts
         public PriceRule Prices { get; set; } = new PriceRule();
         public EconomyRule Economy { get; set; } = new EconomyRule();
         public PeopleRule People { get; set; } = new PeopleRule();
+        public ModEffects Effects { get; set; } = new ModEffects();
+        /// <summary>The game stand-in (simulator only).</summary>
+        public GameRule Game { get; set; } = new GameRule();
     }
 
     /// <summary>

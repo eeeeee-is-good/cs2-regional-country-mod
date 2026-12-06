@@ -1,0 +1,65 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Regions.Contracts;
+using Regions.Engine;
+
+namespace Regions.Mod
+{
+    /// <summary>The region's clock: how many in-game days have been played in any city, and which city is loaded.</summary>
+    public sealed class RegionClock
+    {
+        public int Day { get; set; }
+        /// <summary>The city being played, or null when none is loaded.</summary>
+        public string? Loaded { get; set; }
+        /// <summary>The day the loaded city was loaded.</summary>
+        public int LoadedSince { get; set; }
+    }
+
+    /// <summary>
+    /// What the mod keeps in its region folder, outside any save. RegionStore's RegionFolder keeps it on disk;
+    /// MemoryRegionStorage keeps it in memory (sandbox and tests). Same data either way.
+    /// </summary>
+    public interface IRegionStorage
+    {
+        RegionManifest ReadRegion();
+        void WriteRegion(RegionManifest manifest);
+        /// <summary>Each city's latest published figures (written when the city is saved).</summary>
+        IReadOnlyList<CitySnapshot> ReadCities();
+        /// <summary>Accepts only a newer seq than the one stored, so an older save never overwrites newer figures.</summary>
+        void WriteCity(CitySnapshot snapshot);
+        SignalState? ReadSignals();
+        void WriteSignals(SignalState signals);
+        RegionClock ReadClock();
+        void WriteClock(RegionClock clock);
+        /// <summary>The mod's own estimate of a city as it is now (the closed cities move on with the region).</summary>
+        CityModel? ReadEstimate(string cityId);
+        void WriteEstimate(CityModel city);
+    }
+
+    public sealed class MemoryRegionStorage : IRegionStorage
+    {
+        public RegionManifest Region { get; set; } = new RegionManifest();
+        public SortedDictionary<string, CitySnapshot> Cities { get; set; } = new SortedDictionary<string, CitySnapshot>(StringComparer.Ordinal);
+        public SignalState? Signals { get; set; }
+        public RegionClock Clock { get; set; } = new RegionClock();
+        public SortedDictionary<string, CityModel> Estimates { get; set; } = new SortedDictionary<string, CityModel>(StringComparer.Ordinal);
+
+        public RegionManifest ReadRegion() => Region;
+        public void WriteRegion(RegionManifest manifest) => Region = manifest;
+        public IReadOnlyList<CitySnapshot> ReadCities() => Cities.Values.ToList();
+        public void WriteCity(CitySnapshot snapshot)
+        {
+            if (Region.Cities.All(c => c.CityId != snapshot.CityId)) throw new ArgumentException($"city '{snapshot.CityId}' is not in the region");
+            if (Cities.TryGetValue(snapshot.CityId, out var current) && snapshot.Seq <= current.Seq)
+                throw new ArgumentException($"city '{snapshot.CityId}': seq {snapshot.Seq} is not newer than the saved {current.Seq}");
+            Cities[snapshot.CityId] = snapshot;
+        }
+        public SignalState? ReadSignals() => Signals;
+        public void WriteSignals(SignalState signals) => Signals = signals;
+        public RegionClock ReadClock() => Clock;
+        public void WriteClock(RegionClock clock) => Clock = clock;
+        public CityModel? ReadEstimate(string cityId) => Estimates.TryGetValue(cityId, out var c) ? c : null;
+        public void WriteEstimate(CityModel city) => Estimates[city.CityId] = city;
+    }
+}

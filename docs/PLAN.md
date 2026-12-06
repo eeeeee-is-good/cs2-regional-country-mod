@@ -8,8 +8,9 @@ economic model plans are in [archive/](archive/).
 | 1. Slim down | **Done** 2026-12-05. Tag `full-model-2026-11` keeps the full old model. 1,085 tests pass. |
 | 2. Settings and groups | **Done** 2026-12-05. Every number is a setting (`ModelParameters`, defaults in `RegionDefaults`); goods, industries and people groups are lists; cities are grouped models (`CityModel`); the sandbox has a settings editor and a good selector. |
 | 3. Time and play sessions | **Done** 2026-12-05. `PlaySession`: region clock, one loaded city, play days, save, switch, close, changes; closed cities move on as the mod's estimates; runs on the region folder or in memory. Sandbox: Play panel. |
-| 4. Game stand-in and mod split | Next |
-| 5-13 | Not started |
+| 4. Game stand-in and mod split | **Done** 2026-12-05. `RegionMod` project (the mod: city model, storage, `ModRuntime`), reaching the game only through `IGameCity`. `GameCity` stand-in plays the loaded city like unmodded CS2. Effects (import and export prices) switch on and off in the settings, bounded by `maxPriceChange`. |
+| 5. Congestion | Next |
+| 6-13 | Not started |
 
 ## Why
 
@@ -179,6 +180,7 @@ isn't safe, that feature only shows information in the panel and doesn't change 
 | Load and save signals; a folder the mod can write to | Everything | V-04, V-05 (partly verified) |
 | Read production and use per good, company counts, population, jobs, unemployment | Reporting a city | V-10 to V-13 |
 | Change what one city pays for imported goods, without changing prices everywhere | Trade | V-17 (the hardest one) |
+| Change what one city's exports sell for | Trade | V-36 |
 | Limit how many people move in | Migration | V-33; see V-23 |
 | Make a company leave without deleting its building | Catch-up | V-34 |
 | Make households move out without deleting homes | Catch-up | V-35; see V-23 |

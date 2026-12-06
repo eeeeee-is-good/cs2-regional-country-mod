@@ -60,3 +60,4 @@ decompile of v1.6.2f1 (research log, now in [archive/](archive/)) and stay uncon
 | V-33 | migration: limiting how many people move in | Immigration into one city can be limited by a mod (a rate or a cap) without breaking the game's own migration | open |
 | V-34 | catch-up: companies leave | A company can be made to leave its building, ideally through the game's own "company moves away" path, without deleting the building; the building then stands empty | open |
 | V-35 | catch-up: households move out | Households can be made to move out without deleting their homes, and the move-out can be confirmed (see V-23) | open |
+| V-36 | trade: what one city's exports sell for | One city's export sale price for a resource can be set locally (the export side of V-17), without a global price edit | open |

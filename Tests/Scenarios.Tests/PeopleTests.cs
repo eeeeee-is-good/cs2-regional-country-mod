@@ -17,7 +17,7 @@ public class PeopleTests
         s.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
         setup?.Invoke(s);
         var sim = RegionSimulation.From(s);
-        PeopleDynamics.Attach(sim);
+        sim.AttachPeople();
         return sim;
     }
 
@@ -153,7 +153,7 @@ public class PeopleTests
         var region = RandomRegions.Build(seed);
         region.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
         var sim = RegionSimulation.From(region);
-        PeopleDynamics.Attach(sim);
+        sim.AttachPeople();
         var start = Total(sim);
         for (var i = 0; i < 60; i++) { sim.Run(1); AssertLedger(sim, start); }
 

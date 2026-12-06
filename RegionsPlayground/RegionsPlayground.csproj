@@ -22,4 +22,8 @@
     <ProjectReference Include="..\CitySimulator\CitySimulator.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Using Include="Regions.Mod" />
+  </ItemGroup>
+
 </Project>

@@ -23,8 +23,8 @@ public class PlaySessionTests
         Assert.Null(play.Clock.Loaded);
         Assert.Equal(new[] { "carford", "ironvale", "lonepeak", "midway" }, play.Game.Saves.Keys);
         Assert.All(play.Game.Saves.Values, s => Assert.Equal(0, s.Day));
-        Assert.All(play.Mod.ReadCities(), c => Assert.Equal(1, c.Seq));
-        Assert.Equal(6000, play.Mod.ReadEstimate("midway")!.TotalPopulation(), 9);   // the groups' default populations
+        Assert.All(play.Storage.ReadCities(), c => Assert.Equal(1, c.Seq));
+        Assert.Equal(6000, play.Storage.ReadEstimate("midway")!.TotalPopulation(), 9);   // the groups' default populations
         Assert.Throws<InvalidOperationException>(() => play.Play(1));                // nothing loaded yet
     }
 
@@ -50,10 +50,10 @@ public class PlaySessionTests
         play.Play(7);
         play.Save();
         Assert.Equal(7, play.Game.Saves["ironvale"].Day);
-        var published = play.Mod.ReadCities().Single(c => c.CityId == "ironvale");
+        var published = play.Storage.ReadCities().Single(c => c.CityId == "ironvale");
         Assert.Equal((2, 7.0), (published.Seq, published.GameDays!.Value));
         Assert.Equal(play.Game.Running!.Output("Steel"), published.Resources.Single().RealizedOutputPerGameDay!.Value, 9);
-        Assert.Equal(1, play.Mod.ReadCities().Single(c => c.CityId == "carford").Seq);   // others publish only when played
+        Assert.Equal(1, play.Storage.ReadCities().Single(c => c.CityId == "carford").Seq);   // others publish only when played
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public class PlaySessionTests
         play.Close(save: false);
         Assert.Null(play.Clock.Loaded);
         Assert.Equal(saved, play.Game.Saves["ironvale"].City.Industries.Values.Single().Output);
-        Assert.Equal(saved, play.Mod.ReadEstimate("ironvale")!.Industries.Values.Single().Output);
+        Assert.Equal(saved, play.Storage.ReadEstimate("ironvale")!.Industries.Values.Single().Output);
         Assert.Equal(20, play.Clock.Day);                                       // the region's time still passed
     }
 
@@ -93,14 +93,14 @@ public class PlaySessionTests
         var play = Start("G01");
         play.Load("ironvale");
         play.Play(5);
-        var useBefore = play.Mod.ReadEstimate("carford")!.Use("Steel");
+        var useBefore = play.Storage.ReadEstimate("carford")!.Use("Steel");
         play.Apply(new RegionChange { Good = "Steel", WorldPricePercent = 50 });
         var days = play.Play(40);
         var carford = days.Select(d => d.Of("carford").BuyApplied!.Value).ToArray();
         Assert.Equal(204, carford[^1], 9);                             // 192 + 12 freight, reached at 2 a period
         Assert.All(carford.Zip(carford.Skip(1)), p => Assert.InRange(p.Second - p.First, -1e-9, 2 + 1e-9));
-        Assert.True(play.Mod.ReadEstimate("carford")!.Use("Steel") < useBefore);
-        Assert.Equal(1, play.Mod.ReadCities().Single(c => c.CityId == "carford").Seq);   // still nothing published
+        Assert.True(play.Storage.ReadEstimate("carford")!.Use("Steel") < useBefore);
+        Assert.Equal(1, play.Storage.ReadCities().Single(c => c.CityId == "carford").Seq);   // still nothing published
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public class PlaySessionTests
         play.Load("carford");
         var saved = play.Game.Saves["ironvale"].City.Capacity("Steel");
         play.Apply(new RegionChange { Good = "Steel", CityId = "ironvale", CapacityPercent = -30 });
-        Assert.Equal(saved * 0.7, play.Mod.ReadEstimate("ironvale")!.Capacity("Steel"), 9);
+        Assert.Equal(saved * 0.7, play.Storage.ReadEstimate("ironvale")!.Capacity("Steel"), 9);
         Assert.Equal(saved, play.Game.Saves["ironvale"].City.Capacity("Steel"), 9);
     }
 
@@ -118,8 +118,8 @@ public class PlaySessionTests
     public void An_older_snapshot_never_replaces_a_newer_one()
     {
         var play = Start("G03");
-        var first = play.Mod.ReadCities().Single(c => c.CityId == "ironvale");
-        Assert.Throws<ArgumentException>(() => play.Mod.WriteCity(first));
+        var first = play.Storage.ReadCities().Single(c => c.CityId == "ironvale");
+        Assert.Throws<ArgumentException>(() => play.Storage.WriteCity(first));
     }
 
     [Fact]

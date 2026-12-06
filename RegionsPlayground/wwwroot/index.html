@@ -741,7 +741,9 @@ const BLOCKS = {
   scarcity: ["Scarcity pricing", "When the cities buying from a producer want more than it has spare, its price climbs, until buyers would rather import or buy elsewhere."],
   prices: ["Price changes", "How fast the prices cities actually pay move toward what the engine says."],
   economy: ["Businesses and households", "How output, household use and companies react, each period. Used by the simulation."],
-  people: ["People", "Jobs, homes, commuting and migration, each period. Used when people are simulated."],
+  people: ["People", "Jobs, homes, commuting and migration between the region's cities, each period."],
+  effects: ["Mod effects", "What the mod changes in the loaded city. Switch one off to see the unmodded game for that part. Each needs a game hook that is not verified yet."],
+  game: ["Game stand-in (simulator only)", "How unmodded CS2 behaves in the loaded city, for comparison. In the real game, the game does this itself."],
 };
 const FIELD_LABELS = {
   id: "Id", name: "Name", producerPrice: "Producer price", worldPrice: "World price", modes: "Can travel by",
@@ -761,6 +763,8 @@ const FIELD_LABELS = {
   maxMigrationShare: "Most of a group that moves per period", immigrationRate: "Arrivals from abroad (share of open jobs)",
   emigrationThreshold: "People leave the country above this unemployment", emigrationRate: "…this share of the unemployed per period",
   unemployedSpending: "Spending of an unemployed person, relative to employed",
+  importPrices: "Imports cost what the region says", exportPrices: "Exports fetch what the region says",
+  maxPriceChange: "Most the mod moves a price (share of the game's own)",
 };
 const humanize = k => FIELD_LABELS[k] || k.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 const openItems = new Set();
@@ -824,7 +828,9 @@ function settingsFields(obj, path) {
   for (const [k, v] of Object.entries(obj)) {
     const p = `${path}.${k}`;
     const label = `<span>${esc(humanize(k))}</span>`;
-    if (typeof v === "number") {
+    if (typeof v === "boolean") {
+      h += `<label class="set-row">${label}<input type="checkbox" data-path="${p}" ${v ? "checked" : ""} style="justify-self:start"><span></span></label>`;
+    } else if (typeof v === "number") {
       h += `<label class="set-row">${label}<input type="number" step="any" data-path="${p}" value="${v}"><span></span></label>`;
     } else if (k === "mode") {
       h += `<label class="set-row">${label}<select data-path="${p}">${ALL_MODES.map(m => `<option ${m === v ? "selected" : ""}>${m}</option>`).join("")}</select><span></span></label>`;
@@ -876,7 +882,7 @@ $("settings").addEventListener("toggle", e => {
 }, true);
 
 $("settings").addEventListener("input", e => {
-  const path = e.target.dataset.path; if (!path || e.target.tagName === "SELECT") return;
+  const path = e.target.dataset.path; if (!path || e.target.tagName === "SELECT" || e.target.type === "checkbox") return;
   if (e.target.type === "number") {
     if (e.target.value === "" || !isFinite(Number(e.target.value))) return; // keep the last good value while typing
     setPath(path, Number(e.target.value));
@@ -893,6 +899,7 @@ $("settings").addEventListener("input", e => {
 $("settings").addEventListener("change", e => {
   const t = e.target;
   if (t.tagName === "SELECT" && t.dataset.path) { setPath(t.dataset.path, t.value); settingsChanged(false); return; }
+  if (t.type === "checkbox" && t.dataset.path) { setPath(t.dataset.path, t.checked); settingsChanged(false); return; }
   if (t.dataset.list) {
     const list = getPath(t.dataset.list);
     if (t.checked && !list.includes(t.value)) list.push(t.value);

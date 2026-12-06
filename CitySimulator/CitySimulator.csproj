@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Synthetic cities and regions for testing the engine without CS2 (docs/archive/ARCHITECTURE.md §3).
+    Simulator only: the game stand-in (plays the loaded city like unmodded CS2), play sessions, example regions and
+    the all-cities test bench.
     Pure: no game references, no IO, no clock, only explicitly seeded randomness.
     It builds snapshots; it MUST NOT become a second economy engine.
   -->
@@ -18,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Contracts\Contracts.csproj" />
     <ProjectReference Include="..\RegionalEngine\RegionalEngine.csproj" />
+    <ProjectReference Include="..\RegionMod\RegionMod.csproj" />
   </ItemGroup>
 
 </Project>

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Regions.Contracts;
 
-namespace Regions.Simulator
+namespace Regions.Mod
 {
     /// <summary>One group of people in one city (settings: PeopleGroups).</summary>
     public sealed class GroupState
@@ -60,7 +60,8 @@ namespace Regions.Simulator
         /// Builds a city from what it reported. For each good: the industry that makes it (from the settings; one per
         /// good is assumed, or an unnamed one if none is defined) gets the reported companies and capacity, and the
         /// reported use is split into business use and household use (Economy.BusinessShareOfUse). A city whose output or
-        /// use of a good is unknown does not take part in that good.
+        /// use of a good is unknown does not take part in that good. Reported people (population, employed, jobs by
+        /// group) and homes are taken as they are; a city that reports no people has none until PeopleDynamics.Attach.
         /// </summary>
         public static CityModel FromSnapshot(CitySnapshot snapshot, ModelParameters settings)
         {
@@ -91,6 +92,25 @@ namespace Regions.Simulator
                     BusinessUse = use * settings.Economy.BusinessShareOfUse,
                     HouseholdBaseUse = household, InitialHouseholdUse = household, HouseholdUse = household,
                 };
+            }
+
+            if (snapshot.People.Count > 0)
+            {
+                foreach (var g in snapshot.People)
+                {
+                    var population = g.Population ?? 0;
+                    var jobs = g.Jobs ?? population * settings.People.InitialEmploymentRate;
+                    var employed = Math.Min(population, g.Employed ?? Math.Min(population, jobs));
+                    city.People[g.GroupId] = new GroupState
+                    {
+                        GroupId = g.GroupId, Population = population, Jobs = jobs, Employed = employed,
+                        Unemployed = population - employed, Vacancies = Math.Max(0, jobs - employed),
+                        OtherJobs = Math.Max(0, jobs - PeopleDynamics.IndustryJobs(city, settings, g.GroupId)),
+                    };
+                }
+                city.Housing = snapshot.Housing ?? city.TotalPopulation() * settings.People.InitialHousingRatio;
+                foreach (var ind in city.Industries.Values) ind.Space = ind.Companies * settings.Economy.InitialSpaceRatio;
+                city.InitialSpending = PeopleDynamics.Spending(city, settings);
             }
             return city;
         }
@@ -125,6 +145,8 @@ namespace Regions.Simulator
             Version = template.Version, CityId = template.CityId, Seq = seq, GameDays = gameDays,
             OutsideConnections = template.OutsideConnections.ToList(),
             Resources = Figures(template),
+            People = People.Values.Select(g => new GroupObservation { GroupId = g.GroupId, Population = g.Population, Employed = g.Employed, Jobs = g.Jobs }).ToList(),
+            Housing = People.Count > 0 ? Housing : (double?)null,
         };
 
         /// <summary>The city's figures as the mod would report them on save (seq + 1, one more game day).</summary>
