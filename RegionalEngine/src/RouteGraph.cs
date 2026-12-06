@@ -14,10 +14,9 @@ namespace Regions.Engine
     }
 
     /// <summary>
-    /// Directed city graph built from manifest links (log §16.2, D-33, D-36). A link is usable only if:
-    /// its status is Proposed or Verified; its mode has a ModeCost; and both endpoints resolve, in their
-    /// city's latest snapshot, to a Transport outside connection that lists the link's mode and does not
-    /// report carriesCargo=false. Utility connections are never freight (log §18.4 #2).
+    /// Directed city graph built from the region's links. A link is usable only if: it is not broken; its mode has a
+    /// cost; and both ends are, in their city's latest snapshot, a transport outside connection that lists the link's
+    /// mode. Utility connections never carry goods.
     /// Freight per link = fixedCost + costPerKm x distanceKm, charged once per link traversed.
     /// </summary>
     public sealed class RouteGraph
@@ -35,7 +34,7 @@ namespace Regions.Engine
             public double Cost { get; }
         }
 
-        public RouteGraph(RegionManifest manifest, IReadOnlyDictionary<string, PublishedSnapshot> latest)
+        public RouteGraph(RegionManifest manifest, IReadOnlyDictionary<string, CitySnapshot> latest)
         {
             var costs = manifest.Parameters.ModeCosts.ToDictionary(c => c.Mode);
             foreach (var link in manifest.Links.OrderBy(l => l.LinkId, StringComparer.Ordinal))
@@ -52,23 +51,22 @@ namespace Regions.Engine
             }
         }
 
-        /// <summary>The link usability rule described on this class. Shared with InvariantChecker.</summary>
-        public static bool LinkUsable(LinkEntry link, IReadOnlyDictionary<TransportMode, ModeCost> costs, IReadOnlyDictionary<string, PublishedSnapshot> latest) =>
-            (link.Status == LinkStatus.Proposed || link.Status == LinkStatus.Verified)
+        /// <summary>The link usability rule described on this class.</summary>
+        public static bool LinkUsable(LinkEntry link, IReadOnlyDictionary<TransportMode, ModeCost> costs, IReadOnlyDictionary<string, CitySnapshot> latest) =>
+            !link.Broken
             && costs.ContainsKey(link.Mode)
             && EndpointCarries(latest, link.A.CityId, link.A.EndpointKey, link.Mode)
             && EndpointCarries(latest, link.B.CityId, link.B.EndpointKey, link.Mode);
 
         /// <summary>True if the city's latest snapshot has a Transport connection with this key that lists the mode.</summary>
-        public static bool EndpointCarries(IReadOnlyDictionary<string, PublishedSnapshot> latest, string cityId, string endpointKey, TransportMode mode)
+        public static bool EndpointCarries(IReadOnlyDictionary<string, CitySnapshot> latest, string cityId, string endpointKey, TransportMode mode)
         {
-            if (!latest.TryGetValue(cityId, out var pub)) return false;
-            foreach (var oc in pub.Snapshot.OutsideConnections)
+            if (!latest.TryGetValue(cityId, out var snapshot)) return false;
+            foreach (var oc in snapshot.OutsideConnections)
             {
                 if (!string.Equals(oc.EndpointKey, endpointKey, StringComparison.Ordinal)) continue;
                 return oc.Kind == ConnectionKind.Transport
-                    && oc.TransportModes != null && oc.TransportModes.Contains(mode)
-                    && oc.CarriesCargo != false;
+                    && oc.TransportModes != null && oc.TransportModes.Contains(mode);
             }
             return false;
         }

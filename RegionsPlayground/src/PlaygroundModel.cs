@@ -4,7 +4,7 @@ namespace Regions.Playground;
 
 /// <summary>
 /// The sandbox's editable region, as the browser holds it. One resource (Steel) in this version.
-/// Positions are atlas kilometres (map spec "Freeform atlas"); they are a layout, not game coordinates.
+/// Positions are map kilometres; they are a layout, not game coordinates.
 /// The server is stateless: the browser posts the whole model and gets the engine's analysis back.
 /// </summary>
 public sealed class PlaygroundModel
@@ -16,7 +16,6 @@ public sealed class PlaygroundModel
     public double WorldPrice { get; set; } = 128;
     /// <summary>Import tariff on world steel, percent of the world price. 0 = none.</summary>
     public double TariffPercent { get; set; }
-    public List<PlaygroundSubsidy> Subsidies { get; set; } = new();
     /// <summary>Supply/demand pricing (manifest parameters.scarcity). On by default in the sandbox.</summary>
     public bool ScarcityEnabled { get; set; } = true;
     /// <summary>Price rise as a fraction of the producer price per 100% overload.</summary>
@@ -37,13 +36,12 @@ public sealed class PlaygroundCity
     public double? WorldGatewayKm { get; set; }
 }
 
-/// <summary>Per game day. null means unknown, never zero (Contracts rule 3).</summary>
+/// <summary>Per game day. null means unknown, never zero.</summary>
 public sealed class PlaygroundSteel
 {
     public double? Output { get; set; }
     public double? InputUse { get; set; }
     public double? Capacity { get; set; }
-    public Confidence Confidence { get; set; } = Confidence.Validated;
 }
 
 public sealed class PlaygroundLink
@@ -65,11 +63,4 @@ public sealed class PlaygroundModeCost
     public TransportMode Mode { get; set; }
     public double Fixed { get; set; }
     public double PerKm { get; set; }
-}
-
-public sealed class PlaygroundSubsidy
-{
-    public TransportMode Mode { get; set; }
-    public double Percent { get; set; }
-    public double Budget { get; set; }
 }

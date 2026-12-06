@@ -6,7 +6,7 @@ using Xunit;
 namespace Regions.ScenarioTests;
 
 /// <summary>
-/// Phase 2 controlled tests (docs/ECONOMIC_MODEL_PLAN.md §7). Synthetic cities react to applied prices; the engine,
+/// Phase 2 controlled tests (docs/archive/ECONOMIC_MODEL_PLAN.md §7). Synthetic cities react to applied prices; the engine,
 /// signals and publishing are the real ones. Pass criteria are fixed before running.
 /// </summary>
 public class SimulationTests
@@ -15,7 +15,6 @@ public class SimulationTests
     {
         var s = Scenarios.Build(scenario);
         s.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
-        s.Manifest.Parameters.Staleness.MaxRegionSeqAge = null; // republishing every period must not age anyone out
         setup?.Invoke(s);
         return RegionSimulation.From(s);
     }
@@ -72,7 +71,7 @@ public class SimulationTests
     public void Supply_shock_raises_the_price_gradually_up_to_the_world_ceiling()
     {
         // G03 with Carford needing only 300: Ironvale's 300 spare covers it, so it pays 134 (no scarcity).
-        var sim = Sim("G03", s => s.LatestSnapshots.Single(p => p.Snapshot.CityId == "carford").Snapshot.Resources[0].InputUsePerGameDay = 300);
+        var sim = Sim("G03", s => s.LatestSnapshots.Single(p => p.CityId == "carford").Resources[0].InputUsePerGameDay = 300);
         sim.Run(10);
         Assert.Equal(134, BuyApplied(sim, "carford")[^1], 6);
 
@@ -109,14 +108,14 @@ public class SimulationTests
     }
 
     /// <summary>
-    /// Long-unloaded city (§7): Carford is away for 30 periods while the world price rises 20%. Its applied price must
-    /// stay frozen; once the other cities have published enough, its old snapshot ages out on both sides (D1); the
-    /// exposure report says what it will meet; and on return its price moves at most one step per period.
+    /// Long-unloaded city: Carford is away for 30 periods while the world price rises 20%. Its applied price stays
+    /// frozen; its last figures keep counting in the market (no ageing); and on return its price moves at most one
+    /// step per period.
     /// </summary>
     [Fact]
-    public void Long_unloaded_city_freezes_ages_out_and_returns_gradually()
+    public void Long_unloaded_city_freezes_keeps_counting_and_returns_gradually()
     {
-        var sim = Sim("corridor", s => s.Manifest.Parameters.Staleness.MaxRegionSeqAge = 40);
+        var sim = Sim("corridor");
         sim.Run(5);
         var appliedWhenLeft = sim.History[^1].Of("carford").BuyApplied!.Value;
 
@@ -126,16 +125,9 @@ public class SimulationTests
         Assert.All(sim.History.Skip(5), r => Assert.Equal(appliedWhenLeft, r.Of("carford").BuyApplied));
         Assert.All(sim.History.Skip(5), r => Assert.True(r.Of("carford").Frozen));
 
-        // Three active cities publish every period: Carford's snapshot is now 90 ingestions old (> 40), so it is stale
-        // and its demand no longer presses on Ironvale.
-        var state = sim.Scenario.ToState();
-        var engine = new LandedCostEngine();
-        Assert.DoesNotContain(engine.Markets(state, "Steel").SelectMany(m => m.Buyers), b => b.CityId == "carford");
-
-        var exposure = ExposureReport.Build(state, sim.Signals!, sim.SignalRule).Single(e => e.CityId == "carford");
-        Assert.Equal("Forecast", exposure.ReportedAs);
-        Assert.Equal(0, exposure.Freshness);
-        Assert.Equal(appliedWhenLeft, exposure.AppliedNow);
+        // Carford's last snapshot still counts: its demand still presses on Ironvale.
+        var markets = new LandedCostEngine().Markets(sim.Scenario.ToState(), "Steel");
+        Assert.Contains(markets.SelectMany(m => m.Buyers), b => b.CityId == "carford");
 
         sim.Frozen.Remove("carford");                                  // loaded again
         sim.Run(30);
@@ -147,7 +139,7 @@ public class SimulationTests
     [Fact]
     public void Engine_demand_stays_vertical()
     {
-        // Regression guard (§4.5): the engine must not respond to price with quantity. Only the simulator does.
+        // Regression guard: the engine must not respond to price with quantity. Only the simulator (the game, later) does.
         var s = Scenarios.Build("G03");
         s.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
         var before = new LandedCostEngine().Markets(s.ToState(), "Steel").Single().Buyers.Single().Demand;
@@ -175,9 +167,8 @@ public class SimulationTests
     [MemberData(nameof(Seeds))]
     public void Random_regions_stay_bounded(int seed)
     {
-        var region = InvariantCheckerTests.RandomRegion(seed);
+        var region = RandomRegions.Build(seed);
         region.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
-        region.Manifest.Parameters.Staleness.MaxRegionSeqAge = null;
         var sim = RegionSimulation.From(region);
         sim.Run(60);
 

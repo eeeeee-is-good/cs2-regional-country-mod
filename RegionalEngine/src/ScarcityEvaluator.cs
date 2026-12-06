@@ -27,7 +27,7 @@ namespace Regions.Engine
         /// <summary>Per game day: inputUse - output, when both are measured.</summary>
         public double Demand { get; }
         /// <summary>The highest gate price at which this city still prefers this supplier (its next-best option minus the
-        /// freight and subsidy from this supplier). +Infinity when it has no other option.</summary>
+        /// freight from this supplier). +Infinity when it has no other option.</summary>
         public double SwitchPrice { get; }
         public BuyerStatus Status { get; }
     }
@@ -57,12 +57,11 @@ namespace Regions.Engine
     }
 
     /// <summary>
-    /// Soft scarcity pricing (manifest parameters.scarcity; log §16.3 caveat, §17.4 step 4). Each supplier is a small
-    /// supply/demand market at its gate:
+    /// Scarcity pricing (region parameters.scarcity). Each supplier is a small supply and demand market at its gate:
     ///
     ///   supply:  price(q) = base                                    for q &lt;= spare
     ///            price(q) = base x (1 + min(max, slope x (q/spare - 1)))  above it
-    ///   demand:  every city with a deficit (inputUse - output &gt; 0, both measured, confidence not Unknown) that can be
+    ///   demand:  every city with a deficit (inputUse - output &gt; 0, both known) that can be
     ///            reached leans on this supplier while the supplier's delivered price is no worse than its next-best
     ///            option (another supplier at its current price, or the world). That makes demand a falling step curve.
     ///   price:   the lowest gate price where supply covers demand. Usually either the base price (enough steel) or
@@ -112,27 +111,24 @@ namespace Regions.Engine
             var buyers = new List<Buyer>();
             foreach (var id in cityIds)
             {
-                if (!ctx.Latest.TryGetValue(id, out var pub)) continue;
-                var obs = ctx.Observation(pub);
+                if (!ctx.Latest.TryGetValue(id, out var snapshot)) continue;
+                var obs = ctx.Observation(snapshot);
                 if (obs == null) continue;
-                // D1: supply and demand age together. A stale snapshot (weight 0) counts on neither side.
-                var weight = ctx.FreshnessOf(pub);
-                if (weight <= 0) continue;
-                var supply = SupplyRule.Evaluate(obs, weight);
+                var supply = SupplyRule.Evaluate(obs);
                 if (supply.ExcludedReason == null && supply.EffectiveOfferPerGameDay is double e && e > 0) spare[id] = e;
                 if (DemandRule.Deficit(obs) is double deficit && deficit > 0)
-                    buyers.Add(new Buyer(id, deficit * weight));
+                    buyers.Add(new Buyer(id, deficit));
             }
             if (spare.Count == 0) return Array.Empty<SupplierMarket>();
 
-            // Delivery add-on from each supplier to each buyer (freight - subsidy), and each buyer's best world price.
+            // Freight from each supplier to each buyer, and each buyer's best world price.
             var addOn = new Dictionary<string, double>(StringComparer.Ordinal);
             foreach (var s in spare.Keys)
                 foreach (var b in buyers)
                 {
                     if (string.Equals(s, b.CityId, StringComparison.Ordinal)) continue;
                     var route = ctx.RouteBetween(s, b.CityId);
-                    if (route != null) addOn[s + "\u0000" + b.CityId] = route.Cost - ctx.SubsidyFor(route);
+                    if (route != null) addOn[s + "\u0000" + b.CityId] = route.Cost;
                 }
             var world = buyers.ToDictionary(b => b.CityId, b => ctx.GatewaysOf(b.CityId)
                 .Select(g => LandedCostEngine.WorldOffer(ctx, g)).Where(o => o.Eligible)

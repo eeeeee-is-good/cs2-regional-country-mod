@@ -6,16 +6,11 @@ using Regions.Contracts;
 namespace Regions.Simulator
 {
     /// <summary>
-    /// A hand-described city that publishes CitySnapshots the same way the CS2 exporter will (B5):
-    /// seq starts at 1 and increments per Capture, parentSeq is the previous seq, and lists are sorted
-    /// as Contracts/README.md requires. Values are declared, not simulated: nothing grows or accumulates
-    /// between captures (log §16.6, ARCHITECTURE.md N5).
+    /// A hand-described city that publishes CitySnapshots the way the mod will: seq starts at 1 and goes up by one per
+    /// Capture, and lists are sorted. Values are declared, not simulated: nothing grows between captures.
     /// </summary>
     public sealed class SyntheticCity
     {
-        public const string ToolName = "CitySimulator";
-        public const string ToolVersion = "0.1.0";
-
         private readonly SortedDictionary<string, OutsideConnectionInfo> _gates = new SortedDictionary<string, OutsideConnectionInfo>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, ResourceObservation> _resources = new SortedDictionary<string, ResourceObservation>(StringComparer.Ordinal);
 
@@ -30,18 +25,15 @@ namespace Regions.Simulator
         public int LastSeq { get; private set; }
         /// <summary>The city's own clock. null = unknown (as for a real exporter that cannot read it yet).</summary>
         public double? GameDays { get; set; } = 0;
-        public double? MeasurementWindowGameHours { get; set; } = 168;
 
         /// <summary>A transport outside connection (road/rail/ship/air gate).</summary>
-        public SyntheticCity Gate(string endpointKey, TransportMode mode, bool? carriesCargo = true)
+        public SyntheticCity Gate(string endpointKey, TransportMode mode)
         {
             _gates[endpointKey] = new OutsideConnectionInfo
             {
                 EndpointKey = endpointKey,
                 Kind = ConnectionKind.Transport,
                 TransportModes = new List<TransportMode> { mode },
-                CarriesCargo = carriesCargo,
-                CarriesPassengers = true,
             };
             return this;
         }
@@ -55,8 +47,7 @@ namespace Regions.Simulator
         }
 
         /// <summary>Declares this city's observed figures for a resource, per game day. null = unknown, never zero.</summary>
-        public SyntheticCity Resource(string resourceId, double? output, double? inputUse, double? capacity,
-                                      Confidence confidence = Confidence.Validated, int? producerCompanyCount = null)
+        public SyntheticCity Resource(string resourceId, double? output, double? inputUse, double? capacity, int? producerCompanyCount = null)
         {
             _resources[resourceId] = new ResourceObservation
             {
@@ -65,8 +56,6 @@ namespace Regions.Simulator
                 InputUsePerGameDay = inputUse,
                 CapacityEstimatePerGameDay = capacity,
                 ProducerCompanyCount = producerCompanyCount,
-                Confidence = confidence,
-                Source = "synthetic",
             };
             return this;
         }
@@ -88,19 +77,9 @@ namespace Regions.Simulator
             {
                 CityId = CityId,
                 Seq = LastSeq + 1,
-                ParentSeq = LastSeq == 0 ? (int?)null : LastSeq,
-                Producer = new SnapshotProducer { Tool = ToolName, ToolVersion = ToolVersion },
-                Profiles = new SnapshotProfiles
-                {
-                    Map = MapProfile.Vanilla, Economy = EconomyProfile.Vanilla, Mobility = MobilityProfile.Vanilla,
-                    Occupancy = OccupancyProfile.Vanilla, CompanyControl = CompanyControlProfile.Vanilla,
-                    FactoryProduction = FactoryProductionProfile.Vanilla,
-                },
-                GameTime = new GameTime { GameDays = GameDays },
-                MeasurementWindowGameHours = MeasurementWindowGameHours,
+                GameDays = GameDays,
                 Resources = _resources.Values.Select(Copy).ToList(),
                 OutsideConnections = _gates.Values.Select(Copy).ToList(),
-                ExportedAtUtc = null, // no clock reads
             };
             LastSeq = snapshot.Seq;
             return snapshot;
@@ -113,8 +92,6 @@ namespace Regions.Simulator
             InputUsePerGameDay = r.InputUsePerGameDay,
             CapacityEstimatePerGameDay = r.CapacityEstimatePerGameDay,
             ProducerCompanyCount = r.ProducerCompanyCount,
-            Confidence = r.Confidence,
-            Source = r.Source,
         };
 
         private static OutsideConnectionInfo Copy(OutsideConnectionInfo o) => new OutsideConnectionInfo
@@ -122,9 +99,6 @@ namespace Regions.Simulator
             EndpointKey = o.EndpointKey,
             Kind = o.Kind,
             TransportModes = o.TransportModes.OrderBy(m => m).ToList(),
-            PositionMetres = o.PositionMetres == null ? null : new Vector3Metres { X = o.PositionMetres.X, Y = o.PositionMetres.Y, Z = o.PositionMetres.Z },
-            CarriesCargo = o.CarriesCargo,
-            CarriesPassengers = o.CarriesPassengers,
         };
     }
 }

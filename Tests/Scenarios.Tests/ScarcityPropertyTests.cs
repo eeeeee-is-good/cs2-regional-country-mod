@@ -13,36 +13,28 @@ public class ScarcityPropertyTests
 {
     public static IEnumerable<object[]> Seeds() => Enumerable.Range(0, 150).Select(i => new object[] { i });
 
-    /// <summary>
-    /// Random region with scarcity on. Freight subsidies are removed by default: a budget-capped subsidy is spread
-    /// thinner when more volume qualifies, which can legitimately raise a price when supply grows. That is the budget
-    /// cap at work, tested separately (pre-support prices) below.
-    /// </summary>
-    private static RegionScenario Region(int seed, bool keepSubsidies = false)
+    /// <summary>Random region with scarcity pricing on, with a random slope and cap.</summary>
+    private static RegionScenario Region(int seed)
     {
-        var region = InvariantCheckerTests.RandomRegion(seed);
+        var region = RandomRegions.Build(seed);
         var rng = new Random(seed + 10_000);
         region.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = new[] { 0.1, 0.25, 1.0, 5.0 }[rng.Next(4)], MaxPremium = new[] { 0.2, 1.0, 3.0 }[rng.Next(3)] };
-        if (!keepSubsidies) region.Manifest.Parameters.Policies.FreightSubsidies.Clear();
         return region;
     }
 
-    /// <summary>The price each city pays: its selected offer, or +infinity when nothing reaches it.
-    /// With preSupport, the cheapest offer before freight subsidies instead.</summary>
-    private static Dictionary<string, double> Prices(RegionState state, bool preSupport = false)
+    /// <summary>The price each city pays: its selected offer, or +infinity when nothing reaches it.</summary>
+    private static Dictionary<string, double> Prices(RegionState state)
     {
         var engine = new LandedCostEngine();
         return state.Manifest.Cities.ToDictionary(c => c.CityId, c =>
         {
             var q = engine.Quote(state, new QuoteRequest { DestCityId = c.CityId, ResourceId = "Steel" });
-            if (preSupport)
-                return q.Offers.Where(o => o.Eligible).Select(o => o.LandedPrice!.Value + o.Subsidy!.Value).DefaultIfEmpty(double.PositiveInfinity).Min();
             return q.SelectedOfferIndex is int i ? q.Offers[i].LandedPrice!.Value : double.PositiveInfinity;
         });
     }
 
     private static ResourceObservation? Steel(RegionScenario r, string city) =>
-        r.LatestSnapshots.Single(p => p.Snapshot.CityId == city).Snapshot.Resources.FirstOrDefault();
+        r.LatestSnapshots.Single(p => p.CityId == city).Resources.FirstOrDefault();
 
     [Theory]
     [MemberData(nameof(Seeds))]
@@ -82,7 +74,7 @@ public class ScarcityPropertyTests
 
     [Theory]
     [MemberData(nameof(Seeds))]
-    public void Premiums_respect_the_cap_and_the_rules_hold(int seed)
+    public void Prices_stay_between_the_producer_price_and_the_import_price(int seed)
     {
         var region = Region(seed);
         var state = region.ToState();
@@ -91,30 +83,37 @@ public class ScarcityPropertyTests
         {
             Assert.InRange(m.Premium, 0, rule.MaxPremium * m.BasePrice + 1e-9);
             Assert.True(m.Pressure >= 0 && double.IsFinite(m.Pressure));
-            if (m.Buyers.All(b => b.Status == BuyerStatus.PricedOut)) Assert.Equal(0, m.Premium, 9);
+            // Nobody buys here: the price is the base price, or it rests at a buyer's switch price where that buyer is
+            // exactly indifferent and the tie goes to its other option.
+            if (m.Buyers.All(b => b.Status == BuyerStatus.PricedOut))
+                Assert.True(m.Premium <= 1e-9 || m.Buyers.Any(b => Math.Abs(b.SwitchPrice - m.GatePrice) <= 1e-9),
+                            $"seed {seed}: {m.CityId} has premium {m.Premium} with no buyer and no tie");
         }
-        var report = new LandedCostEngine().Check(state);
-        Assert.True(report.Passed, $"seed {seed}:\n" + string.Join("\n", report.Violations));
-        var withPolicies = new LandedCostEngine().Check(Region(seed, keepSubsidies: true).ToState());
-        Assert.True(withPolicies.Passed, $"seed {seed} with subsidies:\n" + string.Join("\n", withPolicies.Violations));
-    }
 
-    /// <summary>With budget-capped subsidies kept, the price before subsidies still follows supply and demand.</summary>
-    [Theory]
-    [MemberData(nameof(Seeds))]
-    public void With_subsidies_prices_before_support_still_follow_supply(int seed)
-    {
-        var region = Region(seed, keepSubsidies: true);
-        var before = Prices(region.ToState(), preSupport: true);
-        foreach (var city in region.Manifest.Cities.Select(c => c.CityId))
+        // Stability rules (docs/PLAN.md): every price is made of finite, non-negative parts that add up; a region
+        // city's price is at least the producer price and its premium within the cap; and what a city pays is never
+        // more than importing from the world, when it can import.
+        var engine = new LandedCostEngine();
+        var basePrice = state.Manifest.Parameters.ResourcePrices.Single().RegionalProducerPriceIndex;
+        foreach (var city in state.Manifest.Cities)
         {
-            var steel = Steel(region, city);
-            if (steel?.RealizedOutputPerGameDay is not double output) continue;
-            steel.RealizedOutputPerGameDay = output + 400;
-            var after = Prices(region.ToState(), preSupport: true);
-            steel.RealizedOutputPerGameDay = output;
-            foreach (var (c, p) in after)
-                Assert.True(p <= before[c] + 1e-6, $"seed {seed}: +400 output in {city} raised {c} before subsidies from {before[c]} to {p}");
+            var q = engine.Quote(state, new QuoteRequest { DestCityId = city.CityId, ResourceId = "Steel" });
+            foreach (var o in q.Offers.Where(o => o.Eligible))
+            {
+                foreach (var v in new[] { o.ProducerPrice, o.ScarcityPremium, o.Freight, o.Tariff, o.LandedPrice })
+                    Assert.True(v is double d && double.IsFinite(d) && d >= 0, $"seed {seed}: bad price part {v}");
+                Assert.Equal(o.LandedPrice!.Value, o.ProducerPrice!.Value + o.ScarcityPremium!.Value + o.Freight!.Value + o.Tariff!.Value, 9);
+                if (o.OriginKind == OriginKind.City)
+                {
+                    Assert.True(o.LandedPrice >= basePrice - 1e-9, $"seed {seed}: {city.CityId} pays {o.LandedPrice} below the producer price");
+                    Assert.InRange(o.ScarcityPremium!.Value, 0, rule.MaxPremium * basePrice + 1e-9);
+                    Assert.Equal(0, o.Tariff);
+                }
+                else Assert.Equal(0, o.ScarcityPremium);
+            }
+            var world = q.Offers.Where(o => o.Eligible && o.OriginKind == OriginKind.World).Select(o => o.LandedPrice!.Value).DefaultIfEmpty(double.PositiveInfinity).Min();
+            if (q.SelectedOfferIndex is int i) Assert.True(q.Offers[i].LandedPrice <= world + 1e-9, $"seed {seed}: {city.CityId} pays more than importing");
+            else Assert.True(double.IsPositiveInfinity(world), $"seed {seed}: {city.CityId} can import but nothing was selected");
         }
     }
 

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Regions.Contracts;
 using Regions.Contracts.Tests;
 using Regions.Engine;
@@ -11,29 +10,11 @@ namespace Regions.ScenarioTests;
 public class SimulatorTests
 {
     [Fact]
-    public void Capture_publishes_increasing_seq_with_parent()
+    public void Capture_publishes_increasing_seq()
     {
         var city = Scenarios.Ironvale();
-        var s1 = city.Capture();
-        var s2 = city.Capture();
-        var s3 = city.Capture();
-        Assert.Equal((1, (int?)null), (s1.Seq, s1.ParentSeq));
-        Assert.Equal((2, (int?)1), (s2.Seq, s2.ParentSeq));
-        Assert.Equal((3, (int?)2), (s3.Seq, s3.ParentSeq));
+        Assert.Equal(new[] { 1, 2, 3 }, new[] { city.Capture().Seq, city.Capture().Seq, city.Capture().Seq });
         Assert.Equal(3, city.LastSeq);
-    }
-
-    [Fact]
-    public void Captured_snapshots_are_schema_valid_and_carry_no_wall_clock()
-    {
-        foreach (var e in Scenarios.All)
-            foreach (var pub in e.Build().LatestSnapshots)
-            {
-                Schemas.AssertValid("city-snapshot.v1.schema.json", ContractJson.ToNode(pub.Snapshot), $"{e.Name}/{pub.Snapshot.CityId}");
-                Assert.Null(pub.Snapshot.ExportedAtUtc);
-                Assert.Equal(SyntheticCity.ToolName, pub.Snapshot.Producer.Tool);
-                Assert.Null(pub.Snapshot.Producer.GameBuild);
-            }
     }
 
     [Fact]
@@ -74,14 +55,14 @@ public class SimulatorTests
         var s1 = city.Capture();
         city.Advance(30);
         var s2 = city.Capture();
-        Assert.Equal(30, s2.GameTime.GameDays);
-        // Log §16.6 / N5: no production between captures.
+        Assert.Equal(30, s2.GameDays);
+        // Nothing is produced between captures.
         Assert.Equal(s1.Resources[0].RealizedOutputPerGameDay, s2.Resources[0].RealizedOutputPerGameDay);
         Assert.Throws<ArgumentOutOfRangeException>(() => { city.Advance(-1); });
 
         var unknownClock = new SyntheticCity("u") { GameDays = null };
         unknownClock.Advance(5);
-        Assert.Null(unknownClock.Capture().GameTime.GameDays);
+        Assert.Null(unknownClock.Capture().GameDays);
     }
 
     [Fact]
@@ -92,29 +73,14 @@ public class SimulatorTests
     }
 
     [Fact]
-    public void Default_resource_table_matches_contracts_file()
-    {
-        var file = JsonNode.Parse(File.ReadAllText(Repo.Path("Contracts", "resources", "resource-ids.v1.json")))!["resources"]!.AsArray()
-            .Select(r => (r!["resourceId"]!.GetValue<string>(),
-                          string.Join(",", r["allowedFreightModes"]!.AsArray().Select(m => m!.GetValue<string>()).OrderBy(Enum.Parse<TransportMode>))));
-        var code = RegionScenario.DefaultResources().Select(r => (r.ResourceId, string.Join(",", r.AllowedFreightModes)));
-        Assert.Equal(file, code);
-    }
-
-    [Fact]
-    public void Publish_assigns_increasing_region_seq()
+    public void Publish_keeps_the_latest_snapshot_per_city()
     {
         var region = new RegionScenario("t", "t").City("ironvale", "I").City("carford", "C");
-        Assert.Equal(1, region.Publish(Scenarios.Ironvale().Capture()));
-        Assert.Equal(2, region.Publish(Scenarios.Carford().Capture()));
-        Assert.Equal(2, region.CurrentRegionSeq);
-        Assert.Equal(new[] { "carford", "ironvale" }, region.LatestSnapshots.Select(p => p.Snapshot.CityId));
-    }
-
-    [Fact]
-    public void Sorted_manifest_is_schema_valid()
-    {
-        foreach (var e in Scenarios.All)
-            Schemas.AssertValid("region-manifest.v1.schema.json", ContractJson.ToNode(e.Build().SortManifest().Manifest), e.Name);
+        var ironvale = Scenarios.Ironvale();
+        region.Publish(ironvale.Capture());
+        region.Publish(Scenarios.Carford().Capture());
+        region.Publish(ironvale.Capture());
+        Assert.Equal(new[] { "carford", "ironvale" }, region.LatestSnapshots.Select(s => s.CityId));
+        Assert.Equal(2, region.LatestSnapshots.Single(s => s.CityId == "ironvale").Seq);
     }
 }

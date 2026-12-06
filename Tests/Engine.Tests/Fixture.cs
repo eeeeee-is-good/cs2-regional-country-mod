@@ -1,51 +1,106 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Regions.Contracts;
 using Regions.Contracts.Tests;
 using Xunit;
 
 namespace Regions.Engine.Tests;
 
-/// <summary>A mutable copy of a region fixture. Tests change it, then quote.</summary>
+/// <summary>
+/// A mutable two-producer, one-consumer region. Tests change it, then quote.
+///   city-a Ironvale: makes 1000, uses 700, capacity 1200 (spare 300); road and rail gates east, a power line.
+///   city-b Carford: uses 500, makes none; road and rail gates west, road to the world (100 km), a water main.
+///   city-c Lonepeak: makes 5000, uses 100; one road gate, no links (it must never influence city-b).
+///   Links a-b: rail 400 km and road 400 km. Costs: road 2 + 0.1/km, rail 18 + 0.04/km, ship 30 + 0.01/km.
+///   Steel: regional producer price 100, world 128. Carford pays 134 by rail; road is 142, the world 140.
+/// </summary>
 public sealed class Fixture
 {
     public RegionManifest Manifest { get; set; } = new();
-    public List<(CitySnapshot Snapshot, int RegionSeq)> Snapshots { get; set; } = new();
-    public int CurrentRegionSeq { get; set; }
-    public List<ResourceDefinition> Resources { get; set; } = new();
+    public List<CitySnapshot> Snapshots { get; set; } = new();
+    public List<ResourceDefinition> Resources { get; set; } = ResourceTable.Default();
 
-    /// <summary>Contracts/golden/v1-basic, loaded fresh each call.</summary>
     public static Fixture GoldenBasic()
     {
-        var dir = Repo.Golden("v1-basic");
-        var index = ContractJson.Read<StoreIndex>(Path.Combine(dir, "snapshots", "index.json"));
+        static OutsideConnectionInfo Gate(string key, TransportMode mode) =>
+            new() { EndpointKey = key, Kind = ConnectionKind.Transport, TransportModes = { mode } };
+        static ResourceObservation Steel(double? output, double? use, double? capacity, int companies) =>
+            new() { ResourceId = "Steel", RealizedOutputPerGameDay = output, InputUsePerGameDay = use, CapacityEstimatePerGameDay = capacity, ProducerCompanyCount = companies };
+        static LinkEntry Link(string id, TransportMode mode, string gateA, string gateB) => new()
+        {
+            LinkId = id, Mode = mode, DistanceKm = 400,
+            A = new EndpointRef { CityId = "city-a", EndpointKey = gateA },
+            B = new EndpointRef { CityId = "city-b", EndpointKey = gateB },
+        };
+
         return new Fixture
         {
-            Manifest = ContractJson.Read<RegionManifest>(Path.Combine(dir, "manifest.json")),
-            Snapshots = index.Snapshots
-                .Select(s => (ContractJson.Read<CitySnapshot>(Path.Combine(dir, "snapshots", s.CityId, $"{s.Seq}.json")), s.RegionSeq))
-                .ToList(),
-            CurrentRegionSeq = index.CurrentRegionSeq,
-            Resources = LoadResourceTable(),
+            Manifest = new RegionManifest
+            {
+                RegionId = "region-basic",
+                Cities =
+                {
+                    new CityEntry { CityId = "city-a", DisplayName = "Ironvale (producer)" },
+                    new CityEntry { CityId = "city-b", DisplayName = "Carford (consumer)" },
+                    new CityEntry { CityId = "city-c", DisplayName = "Lonepeak (isolated)" },
+                },
+                Links =
+                {
+                    Link("ab-rail-01", TransportMode.Rail, "oc-rail-east-01", "oc-rail-west-01"),
+                    Link("ab-road-01", TransportMode.Road, "oc-road-east-01", "oc-road-west-01"),
+                },
+                WorldGateways = { new WorldGateway { CityId = "city-b", EndpointKey = "oc-road-south-01", Mode = TransportMode.Road, DistanceKm = 100 } },
+                Parameters = new ModelParameters
+                {
+                    ModeCosts =
+                    {
+                        new ModeCost { Mode = TransportMode.Road, FixedCost = 2, CostPerKm = 0.1 },
+                        new ModeCost { Mode = TransportMode.Rail, FixedCost = 18, CostPerKm = 0.04 },
+                        new ModeCost { Mode = TransportMode.Ship, FixedCost = 30, CostPerKm = 0.01 },
+                    },
+                    ResourcePrices = { new ResourcePrice { ResourceId = "Steel", RegionalProducerPriceIndex = 100, WorldProducerPriceIndex = 128 } },
+                },
+            },
+            Snapshots =
+            {
+                new CitySnapshot
+                {
+                    CityId = "city-a", Seq = 1, GameDays = 120,
+                    Resources = { Steel(1000, 700, 1200, 4) },
+                    OutsideConnections =
+                    {
+                        new OutsideConnectionInfo { EndpointKey = "oc-power-north-01", Kind = ConnectionKind.Electricity },
+                        Gate("oc-rail-east-01", TransportMode.Rail),
+                        Gate("oc-road-east-01", TransportMode.Road),
+                    },
+                },
+                new CitySnapshot
+                {
+                    CityId = "city-b", Seq = 1,
+                    Resources = { Steel(0, 500, null, 0) },
+                    OutsideConnections =
+                    {
+                        Gate("oc-rail-west-01", TransportMode.Rail),
+                        Gate("oc-road-south-01", TransportMode.Road),
+                        Gate("oc-road-west-01", TransportMode.Road),
+                        new OutsideConnectionInfo { EndpointKey = "oc-water-west-01", Kind = ConnectionKind.Water },
+                    },
+                },
+                new CitySnapshot
+                {
+                    CityId = "city-c", Seq = 1, GameDays = 30,
+                    Resources = { Steel(5000, 100, 6000, 12) },
+                    OutsideConnections = { Gate("oc-road-north-01", TransportMode.Road) },
+                },
+            },
         };
     }
 
-    public static List<ResourceDefinition> LoadResourceTable()
-    {
-        var doc = JsonNode.Parse(File.ReadAllText(Repo.Path("Contracts", "resources", "resource-ids.v1.json")))!;
-        return doc["resources"]!.AsArray()
-            .Select(r => new ResourceDefinition(
-                r!["resourceId"]!.GetValue<string>(),
-                r["allowedFreightModes"]!.AsArray().Select(m => Enum.Parse<TransportMode>(m!.GetValue<string>()))))
-            .ToList();
-    }
-
-    public RegionState State() => new(Manifest, Snapshots.Select(s => new PublishedSnapshot(s.Snapshot, s.RegionSeq)), CurrentRegionSeq, Resources);
+    public RegionState State() => new(Manifest, Snapshots, Resources);
 
     public QuoteResult Quote(string dest = "city-b", string resource = "Steel") =>
         new LandedCostEngine().Quote(State(), new QuoteRequest { DestCityId = dest, ResourceId = resource });
 
-    public CitySnapshot City(string cityId) => Snapshots.Single(s => s.Snapshot.CityId == cityId).Snapshot;
+    public CitySnapshot City(string cityId) => Snapshots.Single(s => s.CityId == cityId);
     public ResourceObservation Steel(string cityId) => City(cityId).Resources.Single(r => r.ResourceId == "Steel");
     public LinkEntry Link(string linkId) => Manifest.Links.Single(l => l.LinkId == linkId);
     public ModeCost Cost(TransportMode mode) => Manifest.Parameters.ModeCosts.Single(c => c.Mode == mode);
@@ -62,7 +117,7 @@ public static class Q
 
     public static byte[] Bytes(QuoteResult q) => JsonSerializer.SerializeToUtf8Bytes(q, ContractJson.Options);
 
-    /// <summary>Offers and selection only (no provenance), for comparing quotes whose inputs legitimately differ.</summary>
+    /// <summary>Offers and selection only, for comparing quotes whose inputs legitimately differ.</summary>
     public static string Decision(QuoteResult q) =>
         JsonSerializer.Serialize(new { q.Offers, q.SelectedOfferIndex }, ContractJson.Options);
 
@@ -82,46 +137,5 @@ public static class Q
         Assert.Null(o.ExcludedReason);
         Assert.Equal(landed, o.LandedPrice!.Value, 9);
         if (o.OriginKind == OriginKind.City) Assert.Equal(path, o.Path);
-    }
-}
-
-/// <summary>Deep JSON equality with the 1e-9 number tolerance from Contracts/README.md rule 7.</summary>
-public static class JsonTolerance
-{
-    public static void AssertEquivalent(JsonNode? expected, JsonNode? actual, string at = "$")
-    {
-        if (expected is null || actual is null)
-        {
-            Assert.True(expected is null && actual is null, $"{at}: expected {expected?.ToJsonString() ?? "null"}, got {actual?.ToJsonString() ?? "null"}");
-            return;
-        }
-
-        switch (expected)
-        {
-            case JsonObject eo:
-                var ao = Assert.IsType<JsonObject>(actual);
-                Assert.True(eo.Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal)
-                              .SequenceEqual(ao.Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal)),
-                    $"{at}: property sets differ");
-                foreach (var (key, value) in eo) AssertEquivalent(value, ao[key], $"{at}.{key}");
-                break;
-            case JsonArray ea:
-                var aa = Assert.IsType<JsonArray>(actual);
-                Assert.True(ea.Count == aa.Count, $"{at}: expected {ea.Count} items, got {aa.Count}");
-                for (var i = 0; i < ea.Count; i++) AssertEquivalent(ea[i], aa[i], $"{at}[{i}]");
-                break;
-            default:
-                if (expected.GetValueKind() == JsonValueKind.Number && actual.GetValueKind() == JsonValueKind.Number)
-                {
-                    var e = expected.GetValue<double>();
-                    var a = actual.GetValue<double>();
-                    Assert.True(Math.Abs(e - a) <= 1e-9, $"{at}: expected {e}, got {a}");
-                }
-                else
-                {
-                    Assert.True(expected.ToJsonString() == actual.ToJsonString(), $"{at}: expected {expected.ToJsonString()}, got {actual.ToJsonString()}");
-                }
-                break;
-        }
     }
 }

@@ -1,7 +1,13 @@
 # Plan: a simpler regional mod (2026-12-05)
 
-**Status: draft for review.** Once agreed, this replaces [PROTOTYPE_PLAN.md](PROTOTYPE_PLAN.md) and
-[ECONOMIC_MODEL_PLAN.md](ECONOMIC_MODEL_PLAN.md) as the plan. Nothing is deleted until it is agreed.
+**Status:** agreed 2026-12-05; this is the plan. It replaces the old prototype and economic model plans, now in
+[archive/](archive/).
+
+| Step | Status |
+|---|---|
+| 1. Slim down | **Done** 2026-12-05. Tag `full-model-2026-11` keeps the full model. 1,085 tests pass (Engine 372, Scenarios 705, region folder 8). |
+| 2. Find the game hooks | Next |
+| 3-6 | Not started |
 
 ## Why
 
@@ -92,7 +98,7 @@ Nothing has run in the game yet, and each effect depends on a game hook nobody h
 by reading the game code first, then by one queued test on a disposable copy of a save. **If a hook can't be found or
 isn't safe, that feature only shows information in the panel and doesn't change the game.**
 
-| Need | Used for | Check (ASSUMPTIONS.md) |
+| Need | Used for | Check ([GAME_HOOKS.md](GAME_HOOKS.md)) |
 |---|---|---|
 | Load and save signals; a folder the mod can write to | Everything | V-04, V-05 (partly verified) |
 | Read production and use per good, company counts, population, jobs, unemployment | Reporting a city | V-10 to V-13 |

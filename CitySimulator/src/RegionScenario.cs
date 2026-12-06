@@ -7,9 +7,7 @@ using Regions.Engine;
 namespace Regions.Simulator
 {
     /// <summary>
-    /// A synthetic region: a manifest plus the latest published snapshot per city, as a region store would hold them.
-    /// Publish() behaves like an accepted ingestion: CurrentRegionSeq += 1 and the snapshot gets that RegionSeq.
-    /// Duplicate detection and conflicts are RegionStore's job (A2) and are not modeled here.
+    /// A synthetic region: the region file plus each city's latest snapshot, as a region folder would hold them.
     /// </summary>
     public sealed class RegionScenario
     {
@@ -20,10 +18,9 @@ namespace Regions.Simulator
             Manifest = new RegionManifest
             {
                 RegionId = "region-" + name.ToLowerInvariant(),
-                Revision = 1,
                 Parameters = new ModelParameters
                 {
-                    // Log §16.5 test values. Arbitrary model inputs, NOT game constants.
+                    // Test values. Arbitrary model inputs, not game constants.
                     ModeCosts =
                     {
                         new ModeCost { Mode = TransportMode.Road, FixedCost = 2, CostPerKm = 0.1 },
@@ -31,7 +28,6 @@ namespace Regions.Simulator
                         new ModeCost { Mode = TransportMode.Ship, FixedCost = 30, CostPerKm = 0.01 },
                     },
                     ResourcePrices = { new ResourcePrice { ResourceId = "Steel", RegionalProducerPriceIndex = 100, WorldProducerPriceIndex = 128 } },
-                    Staleness = new StalenessRule { MaxRegionSeqAge = 10 },
                 },
             };
         }
@@ -39,17 +35,11 @@ namespace Regions.Simulator
         public string Name { get; }
         public string Description { get; }
         public RegionManifest Manifest { get; }
-        public int CurrentRegionSeq { get; private set; }
-        public List<ResourceDefinition> Resources { get; } = DefaultResources();
+        public List<ResourceDefinition> Resources { get; } = ResourceTable.Default();
 
-        private readonly SortedDictionary<string, PublishedSnapshot> _latest = new SortedDictionary<string, PublishedSnapshot>(StringComparer.Ordinal);
-        public IReadOnlyList<PublishedSnapshot> LatestSnapshots => _latest.Values.ToList();
-
-        /// <summary>Mirrors Contracts/resources/resource-ids.v1.json (a test checks they agree).</summary>
-        public static List<ResourceDefinition> DefaultResources() => new List<ResourceDefinition>
-        {
-            new ResourceDefinition("Steel", new[] { TransportMode.Road, TransportMode.Rail, TransportMode.Ship }),
-        };
+        private readonly SortedDictionary<string, CitySnapshot> _latest = new SortedDictionary<string, CitySnapshot>(StringComparer.Ordinal);
+        /// <summary>Each city's latest snapshot, in city id order.</summary>
+        public IReadOnlyList<CitySnapshot> LatestSnapshots => _latest.Values.ToList();
 
         public RegionScenario City(string cityId, string displayName)
         {
@@ -58,7 +48,7 @@ namespace Regions.Simulator
         }
 
         public RegionScenario Link(string linkId, string cityA, string endpointA, string cityB, string endpointB,
-                                   TransportMode mode, double distanceKm, bool bidirectional = true, LinkStatus status = LinkStatus.Proposed)
+                                   TransportMode mode, double distanceKm, bool bidirectional = true, bool broken = false)
         {
             Manifest.Links.Add(new LinkEntry
             {
@@ -68,7 +58,7 @@ namespace Regions.Simulator
                 Mode = mode,
                 DistanceKm = distanceKm,
                 Bidirectional = bidirectional,
-                Status = status,
+                Broken = broken,
             });
             return this;
         }
@@ -79,33 +69,17 @@ namespace Regions.Simulator
             return this;
         }
 
-        public RegionScenario ImportTariff(string policyId, string resourceId, double adValoremPercent, double specificPerUnit = 0)
+        public RegionScenario ImportTariff(string resourceId, double adValoremPercent, double specificPerUnit = 0)
         {
-            Manifest.Parameters.Policies.ImportTariffs.Add(new ImportTariff
+            Manifest.Parameters.ImportTariffs.Add(new ImportTariff
             {
-                PolicyId = policyId, ResourceId = resourceId, AdValoremPercent = adValoremPercent, SpecificPerUnit = specificPerUnit,
+                ResourceId = resourceId, AdValoremPercent = adValoremPercent, SpecificPerUnit = specificPerUnit,
             });
             return this;
         }
 
-        public RegionScenario FreightSubsidy(string policyId, string resourceId, TransportMode mode, double percentOfFreight,
-                                             double budgetPerGameDay, params string[] linkIds)
-        {
-            Manifest.Parameters.Policies.FreightSubsidies.Add(new FreightSubsidy
-            {
-                PolicyId = policyId, ResourceId = resourceId, Mode = mode, PercentOfFreight = percentOfFreight,
-                BudgetPerGameDay = budgetPerGameDay, LinkIds = linkIds.Length == 0 ? null : linkIds.ToList(),
-            });
-            return this;
-        }
-
-        /// <summary>Accepts a snapshot as the city's latest and returns the RegionSeq it was assigned.</summary>
-        public int Publish(CitySnapshot snapshot)
-        {
-            CurrentRegionSeq += 1;
-            _latest[snapshot.CityId] = new PublishedSnapshot(snapshot, CurrentRegionSeq);
-            return CurrentRegionSeq;
-        }
+        /// <summary>Makes the snapshot its city's latest.</summary>
+        public void Publish(CitySnapshot snapshot) => _latest[snapshot.CityId] = snapshot;
 
         public RegionScenario Publish(params SyntheticCity[] cities)
         {
@@ -113,9 +87,9 @@ namespace Regions.Simulator
             return this;
         }
 
-        public RegionState ToState() => new RegionState(Manifest, _latest.Values, CurrentRegionSeq, Resources);
+        public RegionState ToState() => new RegionState(Manifest, _latest.Values, Resources);
 
-        /// <summary>Sorts every documented manifest array (Contracts/README.md rule 5) so the manifest can be written as a valid fixture.</summary>
+        /// <summary>Sorts every list in the region file, so identical regions are saved as identical bytes.</summary>
         public RegionScenario SortManifest()
         {
             Sort(Manifest.Cities, (x, y) => string.CompareOrdinal(x.CityId, y.CityId));
@@ -127,10 +101,7 @@ namespace Regions.Simulator
             });
             Sort(Manifest.Parameters.ModeCosts, (x, y) => x.Mode.CompareTo(y.Mode));
             Sort(Manifest.Parameters.ResourcePrices, (x, y) => string.CompareOrdinal(x.ResourceId, y.ResourceId));
-            Sort(Manifest.Parameters.Policies.ImportTariffs, (x, y) => string.CompareOrdinal(x.PolicyId, y.PolicyId));
-            Sort(Manifest.Parameters.Policies.FreightSubsidies, (x, y) => string.CompareOrdinal(x.PolicyId, y.PolicyId));
-            foreach (var s in Manifest.Parameters.Policies.FreightSubsidies)
-                if (s.LinkIds != null) Sort(s.LinkIds, string.CompareOrdinal);
+            Sort(Manifest.Parameters.ImportTariffs, (x, y) => string.CompareOrdinal(x.ResourceId, y.ResourceId));
             return this;
         }
 

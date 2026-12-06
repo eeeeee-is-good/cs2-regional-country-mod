@@ -1,5 +1,4 @@
 using System;
-using Regions.Contracts;
 
 namespace Regions.Simulator
 {
@@ -17,7 +16,7 @@ namespace Regions.Simulator
     /// <summary>
     /// Fixed parameters of the synthetic goods economy. SIMULATOR ONLY: in a real region, CS2's households and companies
     /// are the demand and supply response, and observed snapshots already contain it. Putting any of this in the engine
-    /// would make the same price change act twice (docs/ECONOMIC_MODEL_PLAN.md §3.2, §4.5).
+    /// would make the same price change act twice (docs/archive/ECONOMIC_MODEL_PLAN.md §3.2, §4.5).
     /// </summary>
     public sealed class GoodsRule
     {
@@ -46,7 +45,6 @@ namespace Regions.Simulator
     {
         public string CityId { get; set; } = "";
         public string ResourceId { get; set; } = "";
-        public Confidence Confidence { get; set; } = Confidence.Validated;
 
         /// <summary>Most it can produce. Output never exceeds it.</summary>
         public double Capacity { get; set; }

@@ -36,7 +36,7 @@ namespace Regions.Simulator
     }
 
     /// <summary>
-    /// The synthetic test bench (docs/ECONOMIC_MODEL_PLAN.md §5). Each period:
+    /// The synthetic test bench (docs/archive/ECONOMIC_MODEL_PLAN.md §5). Each period:
     ///   1. the real engine quotes every city (targets) and SignalPlanner moves applied prices (Phase 1);
     ///   2. each active synthetic city reacts to its applied prices (GoodsDynamics, and People in Phase 4);
     ///   3. it publishes a new snapshot, exactly as the game exporter would.
@@ -78,13 +78,13 @@ namespace Regions.Simulator
                                             double industrialShare = 0.5, DemandClass consumerClass = DemandClass.Discretionary)
         {
             var sim = new RegionSimulation(scenario, goods ?? new GoodsRule(), signals ?? new SignalRule());
-            foreach (var pub in scenario.LatestSnapshots)
-                foreach (var obs in pub.Snapshot.Resources)
+            foreach (var snapshot in scenario.LatestSnapshots)
+                foreach (var obs in snapshot.Resources)
                 {
                     if (obs.RealizedOutputPerGameDay is not double output || obs.InputUsePerGameDay is not double use) continue;
-                    sim.Goods[Key(pub.Snapshot.CityId, obs.ResourceId)] = new CityGoods
+                    sim.Goods[Key(snapshot.CityId, obs.ResourceId)] = new CityGoods
                     {
-                        CityId = pub.Snapshot.CityId, ResourceId = obs.ResourceId, Confidence = obs.Confidence,
+                        CityId = snapshot.CityId, ResourceId = obs.ResourceId,
                         Capacity = obs.CapacityEstimatePerGameDay ?? output, BaseOutput = output, Output = output,
                         IndustrialUse = use * industrialShare,
                         BaseConsumerUse = use * (1 - industrialShare), ConsumerUse = use * (1 - industrialShare),
@@ -147,23 +147,18 @@ namespace Regions.Simulator
         /// <summary>Publishes the city's next snapshot with its current synthetic figures (seq + 1, one more game day).</summary>
         private void Republish(string city)
         {
-            var prev = Scenario.LatestSnapshots.FirstOrDefault(p => p.Snapshot.CityId == city)?.Snapshot;
+            var prev = Scenario.LatestSnapshots.FirstOrDefault(s => s.CityId == city);
             if (prev == null) return;
             var next = new CitySnapshot
             {
-                SchemaVersion = prev.SchemaVersion, CityId = prev.CityId, Seq = prev.Seq + 1, ParentSeq = prev.Seq,
-                Producer = prev.Producer, Profiles = prev.Profiles,
-                GameTime = new GameTime { GameDays = prev.GameTime.GameDays + 1, RawTick = null },
-                MeasurementWindowGameHours = prev.MeasurementWindowGameHours,
+                Version = prev.Version, CityId = prev.CityId, Seq = prev.Seq + 1, GameDays = prev.GameDays + 1,
                 OutsideConnections = prev.OutsideConnections.ToList(),
-                ExportedAtUtc = null,
                 Resources = prev.Resources.Select(r =>
                 {
                     if (!Goods.TryGetValue(Key(city, r.ResourceId), out var g)) return r;
                     return new ResourceObservation
                     {
-                        ResourceId = r.ResourceId, Confidence = r.Confidence, Source = "synthetic dynamics",
-                        ProducerCompanyCount = r.ProducerCompanyCount,
+                        ResourceId = r.ResourceId, ProducerCompanyCount = r.ProducerCompanyCount,
                         RealizedOutputPerGameDay = g.Output, InputUsePerGameDay = g.TotalUse,
                         CapacityEstimatePerGameDay = r.CapacityEstimatePerGameDay == null ? (double?)null : g.Capacity,
                     };

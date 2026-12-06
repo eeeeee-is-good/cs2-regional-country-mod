@@ -96,16 +96,11 @@ public class ScarcityTests
     }
 
     [Fact]
-    public void Unreachable_and_untrusted_demand_does_not_count()
+    public void Unreachable_and_unknown_demand_does_not_count()
     {
         var f = Golden();
         f.Manifest.Links.Clear();                         // Carford cannot reach Ironvale
         Assert.Empty(Market(f, "city-a").Buyers);
-
-        f = Golden();
-        f.Steel("city-b").Confidence = Confidence.Unknown; // figures not trusted: no demand
-        Assert.Empty(Market(f, "city-a").Buyers);
-        Assert.Equal(0, f.Quote().From("city-a").ScarcityPremium);
 
         f = Golden();
         f.Steel("city-b").InputUsePerGameDay = null;      // unknown use is not demand
@@ -126,7 +121,7 @@ public class ScarcityTests
         // Give city-c a road to city-b at 150 km: 100 + 17 = 117, cheaper than city-a's 134.
         var f = Golden();
         f.City("city-c").OutsideConnections[0].TransportModes = new() { TransportMode.Road };
-        f.City("city-b").OutsideConnections.Add(new OutsideConnectionInfo { EndpointKey = "oc-road-north-01", Kind = ConnectionKind.Transport, TransportModes = { TransportMode.Road }, CarriesCargo = true });
+        f.City("city-b").OutsideConnections.Add(new OutsideConnectionInfo { EndpointKey = "oc-road-north-01", Kind = ConnectionKind.Transport, TransportModes = { TransportMode.Road } });
         f.Manifest.Links.Add(ScenarioTests.RoadLink("cb-road-01", "city-c", "oc-road-north-01", "city-b", "oc-road-north-01", 150));
         var q = f.Quote();
         Assert.Same(q.From("city-c"), q.Selected());
@@ -136,21 +131,10 @@ public class ScarcityTests
     }
 
     [Fact]
-    public void Scarcity_changes_the_inputs_hash_and_is_validated()
+    public void Scarcity_rule_is_validated()
     {
-        Assert.NotEqual(Fixture.GoldenBasic().Quote().Provenance.InputsSha256, Golden().Quote().Provenance.InputsSha256);
-        Assert.NotEqual(Golden(0.25).Quote().Provenance.InputsSha256, Golden(0.5).Quote().Provenance.InputsSha256);
         var problems = Assert.Throws<RegionStateException>(() => Golden(slope: -1, max: double.NaN).Quote()).Problems;
         Assert.Contains(problems, p => p.Contains("premiumSlope"));
         Assert.Contains(problems, p => p.Contains("maxPremium"));
-    }
-
-    [Fact]
-    public void Checker_passes_with_scarcity_and_policies()
-    {
-        var f = Golden();
-        f.Manifest.Parameters.Policies.ImportTariffs.Add(new ImportTariff { PolicyId = "t1", ResourceId = "Steel", AdValoremPercent = 20 });
-        var report = new LandedCostEngine().Check(f.State());
-        Assert.True(report.Passed, string.Join("\n", report.Violations));
     }
 }

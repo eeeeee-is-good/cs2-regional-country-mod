@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Regions.Engine.Tests;
 
-/// <summary>Golden scenarios G01-G03 (log §18.6), route/mode rules (§16, §18.4 #1-3), staleness, supply and precedence.</summary>
+/// <summary>Golden scenarios G01-G03 (log §18.6), route/mode rules (§16, §18.4 #1-3), supply and precedence.</summary>
 public class ScenarioTests
 {
     // ---- G01: no link means no benefit ----
@@ -108,22 +108,12 @@ public class ScenarioTests
 
     // ---- Path correctness (§18.4 #2) ----
 
-    [Theory]
-    [InlineData(LinkStatus.Broken)]
-    [InlineData(LinkStatus.Unresolved)]
-    public void Broken_or_unresolved_links_are_not_usable(LinkStatus status)
-    {
-        var f = Fixture.GoldenBasic();
-        f.Link("ab-rail-01").Status = status;
-        Q.AssertEligible(f.Quote().From("city-a"), 142, "ab-road-01");
-    }
-
     [Fact]
-    public void Verified_links_are_usable()
+    public void Broken_links_are_not_usable()
     {
         var f = Fixture.GoldenBasic();
-        f.Link("ab-rail-01").Status = LinkStatus.Verified;
-        Q.AssertEligible(f.Quote().From("city-a"), 134, "ab-rail-01");
+        f.Link("ab-rail-01").Broken = true;
+        Q.AssertEligible(f.Quote().From("city-a"), 142, "ab-road-01");
     }
 
     [Fact]
@@ -142,14 +132,6 @@ public class ScenarioTests
         f.RemoveLink("ab-road-01");
         f.Link("ab-rail-01").B.EndpointKey = "oc-road-west-01"; // a road gate used for a rail link
         Q.AssertExcluded(f.Quote().From("city-a"), ExcludedReason.NoPath);
-    }
-
-    [Fact]
-    public void Endpoint_reporting_no_cargo_is_not_usable()
-    {
-        var f = Fixture.GoldenBasic();
-        f.City("city-b").OutsideConnections.Single(o => o.EndpointKey == "oc-rail-west-01").CarriesCargo = false;
-        Q.AssertEligible(f.Quote().From("city-a"), 142, "ab-road-01");
     }
 
     [Fact]
@@ -205,7 +187,7 @@ public class ScenarioTests
         AddCityD(f);
         f.Manifest.Links.Add(RoadLink("ad-road-01", "city-a", "oc-road-east-01", "city-d", "oc-road-1", 10));
         f.Manifest.Links.Add(RoadLink("db-road-01", "city-d", "oc-road-2", "city-b", "oc-road-west-01", 10));
-        f.Snapshots.RemoveAll(s => s.Snapshot.CityId == "city-d");
+        f.Snapshots.RemoveAll(s => s.CityId == "city-d");
         Q.AssertExcluded(f.Quote().From("city-a"), ExcludedReason.NoPath);
     }
 
@@ -231,83 +213,47 @@ public class ScenarioTests
         Q.AssertExcluded(f.Quote().World(), ExcludedReason.NoWorldGateway);
     }
 
-    // ---- Staleness ----
-
-    [Fact]
-    public void Stale_supplier_is_excluded_by_region_seq_age()
-    {
-        var f = Fixture.GoldenBasic(); // maxRegionSeqAge = 10, city-a regionSeq = 1
-        f.CurrentRegionSeq = 11;          // age 10: not stale
-        Assert.True(f.Quote().From("city-a").Eligible);
-
-        f.CurrentRegionSeq = 12;          // age 11: stale
-        var q = f.Quote();
-        Q.AssertExcluded(q.From("city-a"), ExcludedReason.StaleSnapshot);
-        Assert.Same(q.World(), q.Selected());
-    }
-
-    [Fact]
-    public void Null_max_age_means_never_stale()
-    {
-        var f = Fixture.GoldenBasic();
-        f.Manifest.Parameters.Staleness.MaxRegionSeqAge = null;
-        f.CurrentRegionSeq = 1000;
-        Assert.True(f.Quote().From("city-a").Eligible);
-    }
-
-    // ---- Supply (A4 rule, SupplyRule.cs) ----
+    // ---- Supply (SupplyRule.cs): a figure is used when known, ignored when not ----
 
     [Theory]
-    [InlineData(Confidence.Unknown, 1000.0, 700.0, 1200.0, ExcludedReason.UnknownSupply, null)]
-    [InlineData(Confidence.Validated, null, 700.0, 1200.0, ExcludedReason.UnknownSupply, null)]
-    [InlineData(Confidence.Provisional, null, null, null, ExcludedReason.UnknownSupply, null)]
-    [InlineData(Confidence.Validated, 700.0, 700.0, 1200.0, ExcludedReason.NoSupply, 0.0)]
-    [InlineData(Confidence.Validated, 500.0, 700.0, 1200.0, ExcludedReason.NoSupply, -200.0)]
-    [InlineData(Confidence.Validated, 1000.0, 700.0, 0.0, ExcludedReason.NoSupply, 0.0)]
-    [InlineData(Confidence.Provisional, 0.0, 500.0, null, ExcludedReason.NoSupply, -125.0)] // deficit stays a deficit when downgraded
-    [InlineData(Confidence.Validated, 0.0, null, null, ExcludedReason.NoSupply, 0.0)]      // measured zero output
-    public void Supply_exclusions(Confidence confidence, double? output, double? inputUse, double? capacity,
-                                  ExcludedReason reason, double? effective)
+    [InlineData(null, 700.0, 1200.0, ExcludedReason.UnknownSupply, null)]
+    [InlineData(1000.0, null, 1200.0, ExcludedReason.UnknownSupply, null)]
+    [InlineData(null, null, null, ExcludedReason.UnknownSupply, null)]
+    [InlineData(700.0, 700.0, 1200.0, ExcludedReason.NoSupply, 0.0)]
+    [InlineData(500.0, 700.0, 1200.0, ExcludedReason.NoSupply, -200.0)]
+    [InlineData(1000.0, 700.0, 0.0, ExcludedReason.NoSupply, 0.0)]
+    [InlineData(0.0, 500.0, null, ExcludedReason.NoSupply, -500.0)]
+    public void Supply_exclusions(double? output, double? inputUse, double? capacity, ExcludedReason reason, double? effective)
     {
         var f = Fixture.GoldenBasic();
         var steel = f.Steel("city-a");
-        (steel.Confidence, steel.RealizedOutputPerGameDay, steel.InputUsePerGameDay, steel.CapacityEstimatePerGameDay) =
-            (confidence, output, inputUse, capacity);
+        (steel.RealizedOutputPerGameDay, steel.InputUsePerGameDay, steel.CapacityEstimatePerGameDay) = (output, inputUse, capacity);
         var a = f.Quote().From("city-a");
         Q.AssertExcluded(a, reason);
         Assert.Equal(effective, a.EffectiveRegionalOfferPerGameDay);
     }
 
-    /// <summary>Unverified data is downgraded, not excluded (log §25.3). Golden city-a: output 1000, use 700, capacity 1200.</summary>
     [Theory]
-    [InlineData(Confidence.Validated, 1000.0, 700.0, 1200.0, 300.0)]   // min(300, 1200) x 1
-    [InlineData(Confidence.Provisional, 1000.0, 700.0, 1200.0, 150.0)] // x0.5 provisional
-    [InlineData(Confidence.Validated, 1000.0, null, 1200.0, 500.0)]    // base = min(output 1000, 1200) x0.5 use unknown
-    [InlineData(Confidence.Validated, 1000.0, 700.0, null, 150.0)]     // base = surplus 300 x0.5 capacity unknown
-    [InlineData(Confidence.Validated, 1000.0, null, null, 250.0)]      // base = output 1000 x0.5 x0.5
-    [InlineData(Confidence.Provisional, 1000.0, null, null, 125.0)]    // x0.5 x0.5 x0.5
-    [InlineData(Confidence.Validated, 1000.0, null, 400.0, 200.0)]     // capacity still caps when use is unknown
-    public void Supply_downgrades_keep_the_supplier_eligible(Confidence confidence, double? output, double? inputUse, double? capacity, double effective)
+    [InlineData(1000.0, 700.0, 1200.0, 300.0)] // spare = output - use
+    [InlineData(1000.0, 700.0, null, 300.0)]   // unknown capacity: not capped
+    [InlineData(1000.0, 700.0, 250.0, 250.0)]  // capacity caps the spare
+    public void Known_figures_give_the_spare(double? output, double? inputUse, double? capacity, double effective)
     {
         var f = Fixture.GoldenBasic();
         var steel = f.Steel("city-a");
-        (steel.Confidence, steel.RealizedOutputPerGameDay, steel.InputUsePerGameDay, steel.CapacityEstimatePerGameDay) =
-            (confidence, output, inputUse, capacity);
+        (steel.RealizedOutputPerGameDay, steel.InputUsePerGameDay, steel.CapacityEstimatePerGameDay) = (output, inputUse, capacity);
         var a = f.Quote().From("city-a");
-        Q.AssertEligible(a, 134, "ab-rail-01"); // supply never changes the price in v1
+        Q.AssertEligible(a, 134, "ab-rail-01"); // without scarcity pricing, supply never changes the price
         Assert.Equal(effective, a.EffectiveRegionalOfferPerGameDay!.Value, 9);
     }
 
-    [Fact]
-    public void Supply_notes_explain_every_factor()
-    {
-        var notes = SupplyRule.Evaluate(new ResourceObservation
-        {
-            ResourceId = "Steel", RealizedOutputPerGameDay = 1000, Confidence = Confidence.Provisional,
-        }).Notes;
-        Assert.Equal(new[] { "provisional x0.5", "local use unknown x0.5", "capacity unknown x0.5" }, notes);
-        Assert.Empty(SupplyRule.Evaluate(Fixture.GoldenBasic().Steel("city-a")).Notes);
-    }
+    [Theory]
+    [InlineData(0.0, 500.0, 500.0)]
+    [InlineData(800.0, 500.0, 0.0)]
+    [InlineData(null, 500.0, null)]
+    [InlineData(100.0, null, null)]
+    public void Demand_is_the_known_deficit(double? output, double? use, double? deficit) =>
+        Assert.Equal(deficit, DemandRule.Deficit(new ResourceObservation { ResourceId = "Steel", RealizedOutputPerGameDay = output, InputUsePerGameDay = use }));
 
     [Fact]
     public void Capacity_caps_the_effective_offer()
@@ -319,34 +265,15 @@ public class ScenarioTests
         Assert.Equal(100, a.EffectiveRegionalOfferPerGameDay);
     }
 
-    // ---- Exclusion precedence: UnknownResource -> NoPath/ModeIncompatible -> Stale -> UnknownSupply -> NoSupply ----
+    // ---- Exclusion precedence: UnknownResource -> NoPath/ModeIncompatible -> UnknownSupply -> NoSupply ----
 
     [Fact]
-    public void Precedence_NoPath_beats_Stale_and_UnknownSupply()
+    public void Precedence_NoPath_beats_UnknownSupply()
     {
         var f = Fixture.GoldenBasic();
         f.Manifest.Links.Clear();
-        f.CurrentRegionSeq = 100;
-        f.Steel("city-a").Confidence = Confidence.Unknown;
+        f.Steel("city-a").RealizedOutputPerGameDay = null;
         Q.AssertExcluded(f.Quote().From("city-a"), ExcludedReason.NoPath);
-    }
-
-    [Fact]
-    public void Precedence_Stale_beats_UnknownSupply()
-    {
-        var f = Fixture.GoldenBasic();
-        f.CurrentRegionSeq = 100;
-        f.Steel("city-a").Confidence = Confidence.Unknown;
-        Q.AssertExcluded(f.Quote().From("city-a"), ExcludedReason.StaleSnapshot);
-    }
-
-    [Fact]
-    public void Precedence_UnknownSupply_beats_NoSupply()
-    {
-        var f = Fixture.GoldenBasic();
-        f.Steel("city-a").InputUsePerGameDay = 5000;      // would be a deficit (NoSupply)
-        f.Steel("city-a").Confidence = Confidence.Unknown; // but the figures are untrusted
-        Q.AssertExcluded(f.Quote().From("city-a"), ExcludedReason.UnknownSupply);
     }
 
     [Fact]
@@ -367,7 +294,7 @@ public class ScenarioTests
     public void Cities_without_the_resource_or_a_snapshot_make_no_offer()
     {
         var f = Fixture.GoldenBasic();
-        f.Snapshots.RemoveAll(s => s.Snapshot.CityId == "city-c");
+        f.Snapshots.RemoveAll(s => s.CityId == "city-c");
         f.City("city-a").Resources.Clear();
         var q = f.Quote();
         Assert.Equal(new[] { OriginKind.World }, q.Offers.Select(o => o.OriginKind));
@@ -382,15 +309,13 @@ public class ScenarioTests
         {
             CityId = "city-d",
             Seq = 1,
-            Producer = new SnapshotProducer { Tool = "CitySimulator", ToolVersion = "test" },
             OutsideConnections =
             {
-                new OutsideConnectionInfo { EndpointKey = "oc-road-1", Kind = ConnectionKind.Transport, TransportModes = { TransportMode.Road }, CarriesCargo = true },
-                new OutsideConnectionInfo { EndpointKey = "oc-road-2", Kind = ConnectionKind.Transport, TransportModes = { TransportMode.Road }, CarriesCargo = true },
+                new OutsideConnectionInfo { EndpointKey = "oc-road-1", Kind = ConnectionKind.Transport, TransportModes = { TransportMode.Road } },
+                new OutsideConnectionInfo { EndpointKey = "oc-road-2", Kind = ConnectionKind.Transport, TransportModes = { TransportMode.Road } },
             },
         };
-        f.CurrentRegionSeq += 1;
-        f.Snapshots.Add((d, f.CurrentRegionSeq));
+        f.Snapshots.Add(d);
     }
 
     internal static LinkEntry RoadLink(string id, string cityA, string keyA, string cityB, string keyB, double km) => new()
@@ -401,6 +326,5 @@ public class ScenarioTests
         Mode = TransportMode.Road,
         DistanceKm = km,
         Bidirectional = true,
-        Status = LinkStatus.Proposed,
     };
 }

@@ -30,13 +30,13 @@ public sealed class PlaygroundBuyer
 
 public sealed class CityAnalysis
 {
-    /// <summary>Steel this city needs per day (use - output, both measured, figures trusted); 0 otherwise.</summary>
+    /// <summary>Steel this city needs per day (use - output, both known); 0 otherwise.</summary>
     public double Demand { get; set; }
     public QuoteResult? Quote { get; set; }
-    /// <summary>This city's own steel as a supplier: effective offer, exclusion reason and the factors applied (A4).</summary>
+    /// <summary>This city's own steel as a supplier: its spare, or why it cannot sell.</summary>
     public double? EffectiveOffer { get; set; }
     public ExcludedReason? SupplyExcluded { get; set; }
-    public IReadOnlyList<string> SupplyNotes { get; set; } = Array.Empty<string>();
+    public string SupplyNote { get; set; } = "";
 }
 
 public sealed class Analysis
@@ -44,10 +44,6 @@ public sealed class Analysis
     /// <summary>Invalid input. When not empty, nothing else is filled in.</summary>
     public List<string> Errors { get; set; } = new();
     public Dictionary<string, CityAnalysis> Cities { get; set; } = new();
-    public bool RulesPassed { get; set; }
-    public int QuotesChecked { get; set; }
-    public List<string> Violations { get; set; } = new();
-    public IReadOnlyList<PolicyForecast> Policies { get; set; } = Array.Empty<PolicyForecast>();
     /// <summary>Per supplier, when scarcity pricing is on.</summary>
     public List<PlaygroundMarket> Markets { get; set; } = new();
     public string EngineVersion { get; set; } = LandedCostEngine.EngineVersion;
@@ -72,12 +68,11 @@ public static class Playground
     {
         Costs = DefaultCosts(),
         ScarcityEnabled = true, ScarcitySlope = DefaultScarcitySlope, ScarcityCap = DefaultScarcityCap,
-        Subsidies = Modes.Select(m => new PlaygroundSubsidy { Mode = m, Percent = 0, Budget = 5000 }).ToList(),
     };
 
     private static List<PlaygroundModeCost> DefaultCosts() => new()
     {
-        // Log §16.5 test values, the same as the built-in scenarios. Arbitrary model inputs, not game constants.
+        // The same test values as the built-in scenarios. Arbitrary model inputs, not game constants.
         new() { Mode = TransportMode.Road, Fixed = 2, PerKm = 0.1 },
         new() { Mode = TransportMode.Rail, Fixed = 18, PerKm = 0.04 },
         new() { Mode = TransportMode.Ship, Fixed = 30, PerKm = 0.01 },
@@ -87,15 +82,14 @@ public static class Playground
 
     public static RegionState ToState(PlaygroundModel model)
     {
-        var manifest = new RegionManifest { RegionId = "sandbox", Revision = 1 };
-        manifest.Parameters.Staleness.MaxRegionSeqAge = null; // every city is published fresh on each analysis
+        var manifest = new RegionManifest { RegionId = "sandbox" };
 
         foreach (var c in model.Cities)
             manifest.Cities.Add(new CityEntry
             {
                 CityId = c.Id,
                 DisplayName = string.IsNullOrWhiteSpace(c.Name) ? c.Id : c.Name,
-                Placement = new Placement { OriginXMetres = c.X * 1000, OriginYMetres = c.Y * 1000, SizeXMetres = 14336, SizeYMetres = 14336, MapProfile = MapProfile.Vanilla },
+                Placement = new Placement { OriginXMetres = c.X * 1000, OriginYMetres = c.Y * 1000, SizeXMetres = 14336, SizeYMetres = 14336 },
             });
 
         foreach (var l in model.Links)
@@ -107,7 +101,7 @@ public static class Playground
                 Mode = l.Mode,
                 DistanceKm = l.DistanceKm,
                 Bidirectional = !l.OneWay,
-                Status = l.Broken ? LinkStatus.Broken : LinkStatus.Proposed,
+                Broken = l.Broken,
             });
 
         foreach (var c in model.Cities.Where(c => c.WorldGatewayKm != null))
@@ -120,27 +114,20 @@ public static class Playground
             manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = model.ScarcitySlope, MaxPremium = model.ScarcityCap };
 
         if (model.TariffPercent > 0)
-            manifest.Parameters.Policies.ImportTariffs.Add(new ImportTariff { PolicyId = "tariff-steel", ResourceId = Resource, AdValoremPercent = model.TariffPercent });
-        foreach (var s in model.Subsidies.Where(s => s.Percent > 0))
-            manifest.Parameters.Policies.FreightSubsidies.Add(new FreightSubsidy
-            {
-                PolicyId = "subsidy-" + s.Mode.ToString().ToLowerInvariant(), ResourceId = Resource, Mode = s.Mode,
-                PercentOfFreight = s.Percent, BudgetPerGameDay = s.Budget,
-            });
+            manifest.Parameters.ImportTariffs.Add(new ImportTariff { ResourceId = Resource, AdValoremPercent = model.TariffPercent });
 
-        var snapshots = new List<PublishedSnapshot>();
-        var regionSeq = 0;
+        var snapshots = new List<CitySnapshot>();
         foreach (var c in model.Cities)
         {
             var city = new SyntheticCity(c.Id);
             foreach (var mode in model.Links.Where(l => l.A == c.Id || l.B == c.Id).Select(l => l.Mode).Distinct())
                 city.Gate(Gate(mode), mode);
             if (c.WorldGatewayKm != null) city.Gate(WorldGate, TransportMode.Road);
-            if (c.Steel != null) city.Resource(Resource, c.Steel.Output, c.Steel.InputUse, c.Steel.Capacity, c.Steel.Confidence);
-            snapshots.Add(new PublishedSnapshot(city.Capture(), ++regionSeq));
+            if (c.Steel != null) city.Resource(Resource, c.Steel.Output, c.Steel.InputUse, c.Steel.Capacity);
+            snapshots.Add(city.Capture());
         }
 
-        return new RegionState(manifest, snapshots, regionSeq, RegionScenario.DefaultResources());
+        return new RegionState(manifest, snapshots, ResourceTable.Default());
     }
 
     /// <summary>The same region as ToState, as a simulator scenario (cities published in map order).</summary>
@@ -153,7 +140,7 @@ public static class Playground
         scenario.Manifest.Links = state.Manifest.Links;
         scenario.Manifest.WorldGateways = state.Manifest.WorldGateways;
         scenario.Manifest.Parameters = state.Manifest.Parameters;
-        foreach (var pub in state.LatestSnapshots) scenario.Publish(pub.Snapshot);
+        foreach (var snapshot in state.Snapshots) scenario.Publish(snapshot);
         return scenario;
     }
 
@@ -243,25 +230,18 @@ public static class Playground
             foreach (var c in model.Cities)
             {
                 var analysis = new CityAnalysis { Quote = engine.Quote(state, new QuoteRequest { DestCityId = c.Id, ResourceId = Resource }) };
-                var pub = state.LatestSnapshots.First(p => p.Snapshot.CityId == c.Id);
-                var obs = pub.Snapshot.Resources.FirstOrDefault();
+                var obs = state.Snapshots.First(s => s.CityId == c.Id).Resources.FirstOrDefault();
                 if (obs != null)
                 {
-                    var weight = Freshness.Weight(state, pub);
-                    analysis.Demand = (DemandRule.Deficit(obs) ?? 0) * weight;
-                    var supply = SupplyRule.Evaluate(obs, weight);
+                    analysis.Demand = DemandRule.Deficit(obs) ?? 0;
+                    var supply = SupplyRule.Evaluate(obs);
                     analysis.EffectiveOffer = supply.EffectiveOfferPerGameDay;
                     analysis.SupplyExcluded = supply.ExcludedReason;
-                    analysis.SupplyNotes = supply.Notes;
+                    analysis.SupplyNote = supply.Note;
                 }
                 result.Cities[c.Id] = analysis;
             }
 
-            var report = engine.Check(state);
-            result.RulesPassed = report.Passed;
-            result.QuotesChecked = report.QuotesChecked;
-            result.Violations = report.Violations.Select(v => v.ToString()).ToList();
-            result.Policies = engine.Forecast(state);
             result.Markets = engine.Markets(state, Resource).Select(m => new PlaygroundMarket
             {
                 CityId = m.CityId, BasePrice = m.BasePrice, SpareSupply = m.SpareSupply, Slope = m.PremiumSlope, Cap = m.MaxPremium,
@@ -290,25 +270,20 @@ public static class Playground
             Costs = m.Parameters.ModeCosts.Select(c => new PlaygroundModeCost { Mode = c.Mode, Fixed = c.FixedCost, PerKm = c.CostPerKm }).ToList(),
             RegionalPrice = m.Parameters.ResourcePrices.FirstOrDefault(p => p.ResourceId == Resource)?.RegionalProducerPriceIndex ?? 100,
             WorldPrice = m.Parameters.ResourcePrices.FirstOrDefault(p => p.ResourceId == Resource)?.WorldProducerPriceIndex ?? 128,
-            TariffPercent = m.Parameters.Policies.ImportTariffs.FirstOrDefault(t => t.ResourceId == Resource)?.AdValoremPercent ?? 0,
+            TariffPercent = m.Parameters.ImportTariffs.FirstOrDefault(t => t.ResourceId == Resource)?.AdValoremPercent ?? 0,
             // Examples without a scarcity rule open with the sandbox default switched on, so supply and demand matter.
             ScarcityEnabled = true,
             ScarcitySlope = m.Parameters.Scarcity?.PremiumSlope ?? DefaultScarcitySlope,
             ScarcityCap = m.Parameters.Scarcity?.MaxPremium ?? DefaultScarcityCap,
-            Subsidies = Modes.Select(mode =>
-            {
-                var s = m.Parameters.Policies.FreightSubsidies.FirstOrDefault(x => x.ResourceId == Resource && x.Mode == mode);
-                return new PlaygroundSubsidy { Mode = mode, Percent = s?.PercentOfFreight ?? 0, Budget = s?.BudgetPerGameDay ?? 5000 };
-            }).ToList(),
         };
 
-        var latest = scenario.LatestSnapshots.ToDictionary(p => p.Snapshot.CityId);
+        var latest = scenario.LatestSnapshots.ToDictionary(s => s.CityId);
         var n = m.Cities.Count;
         for (var i = 0; i < n; i++)
         {
             var c = m.Cities[i];
             var angle = Math.PI + 2 * Math.PI * i / Math.Max(1, n);
-            var steel = latest.TryGetValue(c.CityId, out var pub) ? pub.Snapshot.Resources.FirstOrDefault(r => r.ResourceId == Resource) : null;
+            var steel = latest.TryGetValue(c.CityId, out var snapshot) ? snapshot.Resources.FirstOrDefault(r => r.ResourceId == Resource) : null;
             model.Cities.Add(new PlaygroundCity
             {
                 Id = c.CityId,
@@ -318,7 +293,7 @@ public static class Playground
                 Steel = steel == null ? null : new PlaygroundSteel
                 {
                     Output = steel.RealizedOutputPerGameDay, InputUse = steel.InputUsePerGameDay,
-                    Capacity = steel.CapacityEstimatePerGameDay, Confidence = steel.Confidence,
+                    Capacity = steel.CapacityEstimatePerGameDay,
                 },
                 WorldGatewayKm = m.WorldGateways.FirstOrDefault(g => g.CityId == c.CityId)?.DistanceKm,
             });
@@ -328,7 +303,7 @@ public static class Playground
             model.Links.Add(new PlaygroundLink
             {
                 Id = l.LinkId, A = l.A.CityId, B = l.B.CityId, Mode = l.Mode, DistanceKm = l.DistanceKm, AutoDistance = false,
-                OneWay = !l.Bidirectional, Broken = l.Status is LinkStatus.Broken or LinkStatus.Unresolved,
+                OneWay = !l.Bidirectional, Broken = l.Broken,
             });
         return model;
     }
