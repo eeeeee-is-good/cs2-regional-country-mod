@@ -133,6 +133,8 @@
           <option value="buy">Buying price (applied)</option>
           <option value="buyTarget">Buying price (target)</option>
           <option value="sell">Selling price (applied)</option>
+          <option value="regionBuy">Region's buying price (information in the loaded city)</option>
+          <option value="regionSell">Region's selling price (information in the loaded city)</option>
           <option value="output">Made per day</option>
           <option value="use">Used per day</option>
           <option value="capacity">Capacity per day</option>
@@ -292,6 +294,8 @@ function migrate(m) {
     for (const [k, v] of Object.entries(defaults || {}))
       if (v && typeof v === "object" && !Array.isArray(v) && m.settings[k] && typeof m.settings[k] === "object")
         for (const [f, d] of Object.entries(v)) if (!(f in m.settings[k])) m.settings[k][f] = d;
+    // Goods saved before step 9c have no stage, per-person use or export price: they keep behaving as before.
+    for (const g of m.settings.goods || []) { if (!("stage" in g)) g.stage = null; if (!("householdUsePerPerson" in g)) g.householdUsePerPerson = 0; if (!("exportPrice" in g)) g.exportPrice = null; }
     return m;
   }
   const settings = JSON.parse(JSON.stringify(defaults));
@@ -801,9 +805,21 @@ function renderResults() {
       h += `<p class="small muted" style="margin-top:10px">As a supplier: ${me.supplyExcluded ? esc(reasonText(me.supplyExcluded)) : `offers ${fmt(me.effectiveOffer, 0)} per day to other cities (${esc(me.supplyNote)})`}.</p>`;
     }
     if (market && !producer) h += marketChart(market);
+    for (const pc of me?.production || []) h += productionCost(pc);
     h += `<p class="small muted">A modeled price, not a physical trade. Nothing here is applied to a game.</p>`;
     el.innerHTML = h;
   }
+}
+
+/** What an industry's inputs cost per unit it makes, input by input, against what it sells for (its margin). */
+function productionCost(pc) {
+  const unit = gName();
+  const parts = pc.inputs.map(i => `${esc(model.settings.goods.find(g => g.id === i.good)?.name || i.good).toLowerCase()} ${fmt(i.perUnit, i.perUnit % 1 ? 2 : 0)} × ${fmt(i.price)} = ${fmt(i.cost)}`);
+  let h = `<h3 style="margin-top:14px">${esc(pc.industryName)}: cost per unit made</h3>`;
+  h += pc.inputs.length
+    ? `<p class="small">Per ${esc(unit)}: ${parts.join(", ")}. Inputs <b>${fmt(pc.inputCost)}</b>, against <b>${fmt(pc.sellsFor)}</b> it sells for: margin <b>${fmt((pc.sellsFor ?? 0) - pc.inputCost)}</b>.</p>`
+    : `<p class="small">Uses no other goods. Sells for <b>${fmt(pc.sellsFor)}</b>.</p>`;
+  return h + `<p class="small muted">An input it makes enough of itself costs its own price; otherwise what it pays to bring it in. A dearer input thins the margin and it makes less (an estimate).</p>`;
 }
 
 // ---------- settings: every number of the model, edited in place ----------
@@ -819,7 +835,7 @@ const BLOCKS = {
   prices: ["Price changes", "How fast the prices cities actually pay move toward what the engine says."],
   economy: ["Businesses and households", "How output, household use and companies react, each period. Used by the simulation."],
   people: ["People", "Jobs, homes, commuting and migration between the region's cities, each period."],
-  effects: ["Mod effects", "What the mod changes in the loaded city. Switch one off to see the unmodded game for that part. Each needs a game hook that is not verified yet."],
+  effects: ["Mod effects", "What the mod changes in the loaded city. Switch one off to see the unmodded game for that part. The import price can only be raised above the game's own; the game pays a fixed price for exports, so the region's selling price is only shown."],
   congestion: ["Congestion", "Freight on a link or world connection rises the busier it is: about the same when quiet, 15% dearer at capacity, steeply dearer beyond, up to a ceiling. Capacities are per mode (transport costs) or per link."],
   catchUp: ["Catch-up on load", "When a city loads after being closed, it catches up on what the region simulated: companies leave and households move out (buildings and homes stay empty), industries that grew get raised demand. Capped per load; the rest waits for later loads."],
   game: ["Game stand-in (simulator only)", "How unmodded CS2 behaves in the loaded city, for comparison. In the real game, the game does this itself."],
@@ -827,6 +843,8 @@ const BLOCKS = {
 const FIELD_LABELS = {
   id: "Id", name: "Name", producerPrice: "Producer price", worldPrice: "World price", modes: "Can travel by",
   priceSensitivity: "Household price sensitivity (0 = none)", good: "Makes", capacityPerCompany: "Capacity per company, per day",
+  stage: "Stage (people buy finished goods only)", householdUsePerPerson: "Household use per person per day (finished goods)",
+  exportPrice: "What the world pays for exports (empty = producer price)", importVolumeThreshold: "Imports a day before the game's import price rises",
   jobsPerUnit: "Jobs per unit made, by people group", inputsPerUnit: "Goods used up per unit made",
   defaultPopulation: "Population in a city with no figures", mode: "Mode", fixedCost: "Fixed cost per link", costPerKm: "Cost per km",
   resourceId: "Good", adValoremPercent: "Percent of the world price", specificPerUnit: "Fixed amount per unit",
@@ -846,8 +864,8 @@ const FIELD_LABELS = {
   maxMigrationShare: "Most of a group that moves per period", immigrationRate: "Arrivals from abroad (share of open jobs)",
   emigrationThreshold: "People leave the country above this unemployment", emigrationRate: "…this share of the unemployed per period",
   unemployedSpending: "Spending of an unemployed person, relative to employed",
-  importPrices: "Imports cost what the region says", exportPrices: "Exports fetch what the region says",
-  maxPriceChange: "Most the mod moves a price (share of the game's own)",
+  importPrices: "Imports cost the region's price when it is dearer than the game's", exportPrices: "(no effect: the game's export price is fixed)",
+  maxPriceChange: "Most the mod raises a price (share of the game's own)",
   immigrationLimit: "The loaded city only takes in people the region can spare", commuters: "Workers commute to and from the loaded city",
   catchUp: "A city catches up on its time closed when it loads",
   maxCompanyShare: "Most of an industry's companies that leave per load", maxHouseholdShare: "Most of a people group that moves out per load",
@@ -867,7 +885,7 @@ function uniqueId(prefix, list) {
 }
 
 const TEMPLATES = {
-  goods: () => ({ id: uniqueId("good", model.settings.goods), name: "New good", producerPrice: 100, worldPrice: 130, modes: ["Road", "Rail", "Ship"], priceSensitivity: 0.8 }),
+  goods: () => ({ id: uniqueId("good", model.settings.goods), name: "New good", producerPrice: 100, worldPrice: 130, exportPrice: null, modes: ["Road", "Rail", "Ship"], priceSensitivity: 0.8, stage: null, householdUsePerPerson: 0 }),
   industries: () => ({
     id: uniqueId("industry", model.settings.industries), name: "New industry", good: good ?? model.settings.goods[0]?.id ?? "",
     capacityPerCompany: 300, jobsPerUnit: Object.fromEntries(model.settings.peopleGroups.map(g => [g.id, 0.5])), inputsPerUnit: {},
@@ -920,7 +938,12 @@ function settingsFields(obj, path) {
   for (const [k, v] of Object.entries(obj)) {
     const p = `${path}.${k}`;
     const label = `<span>${esc(humanize(k))}</span>`;
-    if (typeof v === "boolean") {
+    if (k === "stage") {
+      const stages = [["", "Not set (old split of use)"], ["Raw", "Raw"], ["Part", "Part"], ["Finished", "Finished"]];
+      h += `<label class="set-row">${label}<select data-path="${p}" data-nullable="1">${stages.map(([v2, t]) => `<option value="${v2}" ${(v ?? "") === v2 ? "selected" : ""}>${t}</option>`).join("")}</select><span></span></label>`;
+    } else if (k === "exportPrice") {
+      h += `<label class="set-row">${label}<input type="number" step="any" data-path="${p}" data-nullable="1" value="${v ?? ""}" placeholder="producer price"><span></span></label>`;
+    } else if (typeof v === "boolean") {
       h += `<label class="set-row">${label}<input type="checkbox" data-path="${p}" ${v ? "checked" : ""} style="justify-self:start"><span></span></label>`;
     } else if (typeof v === "number") {
       h += `<label class="set-row">${label}<input type="number" step="any" data-path="${p}" value="${v}"><span></span></label>`;
@@ -976,6 +999,7 @@ $("settings").addEventListener("toggle", e => {
 $("settings").addEventListener("input", e => {
   const path = e.target.dataset.path; if (!path || e.target.tagName === "SELECT" || e.target.type === "checkbox") return;
   if (e.target.type === "number") {
+    if (e.target.value === "" && e.target.dataset.nullable) { setPath(path, null); changed(); return; }
     if (e.target.value === "" || !isFinite(Number(e.target.value))) return; // keep the last good value while typing
     setPath(path, Number(e.target.value));
   } else {
@@ -990,7 +1014,7 @@ $("settings").addEventListener("input", e => {
 
 $("settings").addEventListener("change", e => {
   const t = e.target;
-  if (t.tagName === "SELECT" && t.dataset.path) { setPath(t.dataset.path, t.value); settingsChanged(false); return; }
+  if (t.tagName === "SELECT" && t.dataset.path) { setPath(t.dataset.path, t.dataset.nullable && t.value === "" ? null : t.value); settingsChanged(false); return; }
   if (t.type === "checkbox" && t.dataset.path) { setPath(t.dataset.path, t.checked); settingsChanged(false); return; }
   if (t.dataset.list) {
     const list = getPath(t.dataset.list);
@@ -1021,7 +1045,7 @@ $("settings").addEventListener("click", e => {
 // ---------- play: load one city and play it day by day; the closed cities move on as the mod's estimates ----------
 const SERIES = ["#4fd1c5", "#f0a03c", "#ff7ab8", "#3fa7f5", "#b07cff", "#ffe08a", "#3ecf8e", "#ff6b6b", "#a7b0bb", "#7ee0ff"];
 const METRICS = {
-  buy: ["buyApplied", 2], buyTarget: ["buyTarget", 2], sell: ["sellApplied", 2], output: ["output", 0], use: ["use", 0],
+  buy: ["buyApplied", 2], buyTarget: ["buyTarget", 2], sell: ["sellApplied", 2], regionBuy: ["regionBuy", 2], regionSell: ["regionSell", 2], output: ["output", 0], use: ["use", 0],
   capacity: ["capacity", 0], companies: ["companies", 1], population: ["population", 0], homes: ["homes", 0], zonedHomes: ["zonedHomes", 0], unemployment: ["unemployment", 1], commutersIn: ["commutersIn", 0],
 };
 let play = null;              // { world, clock, days, events, modelJson }

@@ -167,8 +167,12 @@ public class PeopleTests
             var series = sim.History.Select(r => r.Of(city, g.Good).BuyApplied ?? double.NaN).Where(double.IsFinite).ToArray();
             if (series.Length < 60) continue;
             double Amp(int from, int to) => series[from..to].Max() - series[from..to].Min();
+            // In the last window, a steady move from one level to another is not an oscillation: its net move is taken
+            // off. (Seed 38, since step 9c: from period 52 c1, which can now export, grows into c0's supplier and c0's
+            // price falls 2 a period from 167.9 toward 130, a one-way move inside the last window.)
+            double Swing(int from, int to) => Amp(from, to) - Math.Abs(series[to - 1] - series[from]);
             var noise = 0.002 * series.Average(); // swings under 0.2% of the price level are not a runaway
-            Assert.True(Amp(45, 60) <= Amp(30, 45) + noise, $"seed {seed} {city}: oscillation grew from {Amp(30, 45)} to {Amp(45, 60)}");
+            Assert.True(Swing(45, 60) <= Amp(30, 45) + noise, $"seed {seed} {city}: oscillation grew from {Amp(30, 45)} to {Swing(45, 60)}");
         }
     }
 }

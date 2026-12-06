@@ -11,6 +11,10 @@ namespace Regions.Contracts
 
     public enum OriginKind { City, World }
 
+    /// <summary>Where a good sits in a supply chain (plan step 9c). People buy finished goods only; raw goods and parts
+    /// are used by factories (and other businesses, for example construction).</summary>
+    public enum GoodStage { Raw, Part, Finished }
+
     /// <summary>Why an offer cannot be used.</summary>
     public enum ExcludedReason
     {

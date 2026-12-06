@@ -8,7 +8,8 @@ namespace Regions.Simulator
 {
     /// <summary>
     /// SIMULATOR ONLY. Plays the loaded city the way unmodded CS2 would, as grouped numbers:
-    ///   - imports cost the world price, exports fetch the producer price (no region, no freight);
+    ///   - exports fetch the good's fixed export price, as in CS2; imports cost the world price, rising with the city's
+    ///     net imports of the good (settings: Game.ImportVolumeThreshold, the shape of CS2's TradeSystem);
     ///   - people arrive from outside whenever there are open jobs and free homes (settings: Game), from nowhere, unless
     ///     the mod limits them;
     ///   - businesses and households react to the prices they face, as in the mod's own city model;
@@ -36,7 +37,6 @@ namespace Regions.Simulator
         public string CityId => State.CityId;
         /// <summary>Prices the mod has set, by good. Missing = the game's own price.</summary>
         public SortedDictionary<string, double> ImportPrices { get; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
-        public SortedDictionary<string, double> ExportPrices { get; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
         /// <summary>Most people of a group who may move in today, as the mod set it. Missing = no limit (unmodded).</summary>
         public SortedDictionary<string, double> ImmigrationLimits { get; } = new SortedDictionary<string, double>(StringComparer.Ordinal);
         /// <summary>Workers of a group coming in from other cities today, and going out to them.</summary>
@@ -52,11 +52,23 @@ namespace Regions.Simulator
             return figures;
         }
 
-        public double DefaultImportPrice(string good) => Good(good)?.WorldPrice ?? 0;
-        public double DefaultExportPrice(string good) => Good(good)?.ProducerPrice ?? 0;
+        /// <summary>
+        /// The game's own import price: the export (fixed) price plus a trade cost, the part of the world price above it,
+        /// which grows with the square root of the city's net imports of the good beyond Game.ImportVolumeThreshold a day.
+        /// An approximation of CS2's TradeSystem (1.7.0f1), which multiplies the distance cost by max(50, sqrt(net
+        /// imports)) per good and mode for the whole city; here per good, over all modes.
+        /// </summary>
+        public double DefaultImportPrice(string good)
+        {
+            if (Good(good) is not GoodDefinition g) return 0;
+            var fixedPrice = Regions.Engine.LandedCostEngine.ExportPriceOf(g);
+            var netImports = Math.Max(0, State.Use(good) - State.Output(good));
+            var threshold = _settings().Game.ImportVolumeThreshold;
+            var factor = threshold > 0 ? Math.Max(1, Math.Sqrt(netImports / threshold)) : 1;
+            return fixedPrice + Math.Max(0, g.WorldPrice - fixedPrice) * factor;
+        }
 
         public void SetImportPrice(string good, double? price) => Set(ImportPrices, good, price);
-        public void SetExportPrice(string good, double? price) => Set(ExportPrices, good, price);
         public void SetImmigrationLimit(string group, double? peoplePerDay) => Set(ImmigrationLimits, group, peoplePerDay);
         public void SetCommuters(string group, double inbound, double outbound) => Commuters[group] = (Math.Max(0, inbound), Math.Max(0, outbound));
 
@@ -96,8 +108,8 @@ namespace Regions.Simulator
 
         /// <summary>What the city pays for imports of a good today.</summary>
         public double ImportPrice(string good) => ImportPrices.TryGetValue(good, out var p) ? p : DefaultImportPrice(good);
-        /// <summary>What the city's exports of a good fetch today.</summary>
-        public double ExportPrice(string good) => ExportPrices.TryGetValue(good, out var p) ? p : DefaultExportPrice(good);
+        /// <summary>What the city's exports of a good fetch: the good's fixed export price, always (the mod cannot change it).</summary>
+        public double ExportPrice(string good) => Good(good) is GoodDefinition g ? Regions.Engine.LandedCostEngine.ExportPriceOf(g) : 0;
 
         /// <summary>The game simulates one day.</summary>
         public void AdvanceDay()

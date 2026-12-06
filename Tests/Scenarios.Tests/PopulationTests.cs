@@ -353,7 +353,10 @@ public class PopulationTests
         double People(Playground.PlayResponse r, string id) =>
             r.Clock!.Loaded == id ? r.World!.Game.Running!.TotalPopulation() : r.World!.Mod.ReadEstimate(id)!.TotalPopulation();
         w = Act(new Playground.PlayRequest { Action = "load", City = "town", World = w }).World;
-        w = Act(new Playground.PlayRequest { Action = "change", World = w, Change = new RegionChange { Good = "Steel", CityId = "town", HomesPercent = 200, IndustryPercent = 200 } }).World;
+        // Step 9c: the town grows because new ore mines open there (+100% capacity). Before, it grew because the mod could
+        // raise the loaded town's ore export price to the region's scarcity price; the game pays a fixed export price
+        // (V-36 false), and in CS2 industry grows for local demand only.
+        w = Act(new Playground.PlayRequest { Action = "change", World = w, Change = new RegionChange { Good = "Ore", CityId = "town", CapacityPercent = 100, HomesPercent = 200, IndustryPercent = 200 } }).World;
         var end = Act(new Playground.PlayRequest { Action = "play", Days = 300, World = w });
         _out.WriteLine($"town {People(end, "town"):F0}, big {People(end, "big"):F0}, buyer {People(end, "buyer"):F0}");
         Assert.True(People(end, "town") > 8000 * 1.1, "the zoned town grows");

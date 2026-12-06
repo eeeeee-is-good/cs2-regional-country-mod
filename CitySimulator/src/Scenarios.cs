@@ -30,7 +30,7 @@ namespace Regions.Simulator
             new Entry("G04", "Import tariff of 10% on steel: world steel rises from 140 to 152.80, so Ironvale's 400 km road offer (142) wins. Domestic offers pay no customs.", G04),
             new Entry("G10", "Edge cases: zero and huge distances, a mode with no cost, one-way links and a cycle. No NaN, no infinite loop.", G10),
             new Entry("corridor", "Steel from Ironvale reaches Carford through the transit city Midway (rail then road). Lonepeak is cut off.", Corridor),
-            new Entry("chains", "Supply chains: Greenfield grows grain, Millbrook makes it into food, Ironvale mines ore and makes it into steel, Carford is the port that buys food and steel.", Chains),
+            new Entry("chains", "Supply chains, raw to part to finished: Greenfield grows grain and Millbrook makes food; Ironvale mines ore and makes steel; Petrolia pumps oil and makes plastics; Carford, the port, makes cars from steel and plastics. Everyone buys food and cars.", Chains),
         };
 
         private static string Desc(string name) => All.First(e => e.Name == name).Description;
@@ -101,29 +101,47 @@ namespace Regions.Simulator
             return s.Publish(Ironvale(), Carford(), loopton, farreach);
         }
 
+        /// <summary>
+        /// Step 9c: five cities and three-step chains. Greenfield grows grain, Millbrook makes it into food, Ironvale mines
+        /// ore and makes steel, Petrolia pumps oil and makes plastics, and Carford, the port and the biggest city, makes
+        /// cars from steel and plastics. Everyone buys food and cars (0.05 food and 0.005 cars per person per day). At day 0
+        /// each good is made exactly as fast as the region uses it, every factory can be staffed, and prices are the
+        /// producer prices (plus freight for buyers); nothing is exported until something changes. The world market is
+        /// 400 km by road from Carford (42 freight), so imports are dear and exports fetch less than the region pays.
+        /// </summary>
         private static RegionScenario Chains()
         {
             var s = new RegionScenario("chains", Desc("chains"))
-                .City("carford", "Carford (port)")
+                .City("carford", "Carford (port, cars)")
                 .City("greenfield", "Greenfield (farms)")
-                .City("ironvale", "Ironvale (mines, steel)")
+                .City("ironvale", "Ironvale (ore, steel)")
                 .City("millbrook", "Millbrook (food)")
-                .WorldGateway("carford", "oc-port", TransportMode.Road, 50)
-                .Link("gm-road", "greenfield", "oc-road", "millbrook", "oc-road", TransportMode.Road, 40)
-                .Link("mc-road", "millbrook", "oc-road", "carford", "oc-road", TransportMode.Road, 60)
+                .City("petrolia", "Petrolia (oil, plastics)")
+                .WorldGateway("carford", "oc-port", TransportMode.Road, 400)
+                .Link("gm-road", "greenfield", "oc-road", "millbrook", "oc-road", TransportMode.Road, 40, capacityPerDay: 4000)
+                .Link("mc-road", "millbrook", "oc-road", "carford", "oc-road", TransportMode.Road, 60, capacityPerDay: 3000)
                 .Link("mi-road", "millbrook", "oc-road", "ironvale", "oc-road", TransportMode.Road, 120)
-                .Link("ic-rail", "ironvale", "oc-rail", "carford", "oc-rail", TransportMode.Rail, 200);
-            s.Manifest.Parameters = RegionDefaults.Chains();
+                .Link("ic-rail", "ironvale", "oc-rail", "carford", "oc-rail", TransportMode.Rail, 200)
+                .Link("pc-road", "petrolia", "oc-road", "carford", "oc-road", TransportMode.Road, 80);
+            var p = RegionDefaults.Chains();
+            s.Manifest.Parameters = p;
 
-            var carford = new SyntheticCity("carford").Gate("oc-road", TransportMode.Road).Gate("oc-rail", TransportMode.Rail).Gate("oc-port", TransportMode.Road)
-                .Resource("Steel", 0, 900, null, 0).Resource("Food", 0, 900, null, 0).Resource("Grain", 0, 100, null, 0).Resource("Ore", 0, 0, null, 0);
-            var greenfield = new SyntheticCity("greenfield").Gate("oc-road", TransportMode.Road)
-                .Resource("Grain", 2000, 100, 2400, 6).Resource("Food", 0, 200, null, 0);
-            var ironvale = new SyntheticCity("ironvale").Gate("oc-road", TransportMode.Road).Gate("oc-rail", TransportMode.Rail)
-                .Resource("Ore", 2500, 2000, 3000, 5).Resource("Steel", 1000, 300, 1200, 4).Resource("Food", 0, 300, null, 0);
-            var millbrook = new SyntheticCity("millbrook").Gate("oc-road", TransportMode.Road)
-                .Resource("Food", 1500, 300, 1800, 6).Resource("Grain", 0, 1600, null, 0);
-            return s.Publish(carford, greenfield, ironvale, millbrook);
+            // Households use food and cars per person (goods' householdUsePerPerson); a city reports the goods it uses, and
+            // its reported use is its factories' inputs, then households, then other businesses (here: steel for building).
+            SyntheticCity City(string id, double people, params (string Good, double Output, double Use, double? Capacity, int Companies)[] goods)
+            {
+                var c = new SyntheticCity(id).Gate("oc-road", TransportMode.Road).People(people, p.PeopleGroups);
+                if (id == "carford" || id == "ironvale") c.Gate("oc-rail", TransportMode.Rail);
+                if (id == "carford") c.Gate("oc-port", TransportMode.Road);
+                foreach (var g in goods) c.Resource(g.Good, g.Output, g.Use, g.Capacity, g.Companies);
+                return c;
+            }
+            return s.Publish(
+                City("carford", 20000, ("Cars", 270, 100, 300, 6), ("Steel", 0, 580, null, 0), ("Plastics", 0, 270, null, 0), ("Food", 0, 1000, null, 0)),
+                City("greenfield", 8000, ("Grain", 2700, 0, 2800, 7), ("Food", 0, 400, null, 0), ("Cars", 0, 40, null, 0)),
+                City("ironvale", 10000, ("Ore", 1200, 1200, 1400, 3), ("Steel", 600, 20, 700, 3), ("Food", 0, 500, null, 0), ("Cars", 0, 50, null, 0)),
+                City("millbrook", 10000, ("Food", 2700, 500, 3000, 10), ("Grain", 0, 2700, null, 0), ("Cars", 0, 50, null, 0)),
+                City("petrolia", 6000, ("Oil", 405, 405, 480, 1), ("Plastics", 270, 0, 300, 1), ("Food", 0, 300, null, 0), ("Cars", 0, 30, null, 0)));
         }
 
         private static RegionScenario Corridor()

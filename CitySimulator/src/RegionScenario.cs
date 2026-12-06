@@ -36,7 +36,8 @@ namespace Regions.Simulator
         }
 
         public RegionScenario Link(string linkId, string cityA, string endpointA, string cityB, string endpointB,
-                                   TransportMode mode, double distanceKm, bool bidirectional = true, bool broken = false)
+                                   TransportMode mode, double distanceKm, bool bidirectional = true, bool broken = false,
+                                   double? capacityPerDay = null)
         {
             Manifest.Links.Add(new LinkEntry
             {
@@ -47,6 +48,7 @@ namespace Regions.Simulator
                 DistanceKm = distanceKm,
                 Bidirectional = bidirectional,
                 Broken = broken,
+                CapacityPerDay = capacityPerDay,
             });
             return this;
         }

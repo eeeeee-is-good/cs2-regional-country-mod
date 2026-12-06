@@ -45,6 +45,15 @@ namespace Regions.Mod
         public double Total => BusinessUse + ChainUse + HouseholdUse;
     }
 
+    /// <summary>One input of an industry: how much of it goes into one unit made, at what price.</summary>
+    public sealed class InputCost
+    {
+        public string Good { get; set; } = "";
+        public double PerUnit { get; set; }
+        public double Price { get; set; }
+        public double Cost => PerUnit * Price;
+    }
+
     /// <summary>
     /// How one city's businesses and households react to the prices they face, one period at a time. Constant
     /// elasticities around reference prices, with a lag and caps (settings: Economy, and each good's PriceSensitivity).
@@ -68,8 +77,9 @@ namespace Regions.Mod
             {
                 var good = settings.Goods.FirstOrDefault(g => g.Id == use.Good);
                 var basePrice = good?.ProducerPrice ?? 0;
-                // Households face the import price when the city lacks the good, and its own selling price when it makes enough.
-                var faced = city.Output(use.Good) >= use.Total ? (sell(use.Good) ?? buy(use.Good) ?? basePrice) : (buy(use.Good) ?? sell(use.Good) ?? basePrice);
+                // Households face the city's own selling price for what it makes, and the import price for the rest.
+                var faced = MixedPrice(city.Output(use.Good), use.Total, sell(use.Good) ?? buy(use.Good) ?? basePrice,
+                                       buy(use.Good) ?? sell(use.Good) ?? basePrice);
                 use.ReferencePrice ??= faced;
                 var ratio = faced / Math.Max(use.ReferencePrice.Value, 1e-9);
                 var wanted = use.HouseholdBaseUse * Math.Pow(Math.Max(ratio, 1e-9), -(good?.PriceSensitivity ?? 0));
@@ -77,10 +87,6 @@ namespace Regions.Mod
             }
 
             double ProducerPrice(string good) => settings.Goods.FirstOrDefault(g => g.Id == good)?.ProducerPrice ?? 0;
-            // An input the city makes enough of costs what it sells it at; otherwise what it pays to buy it in.
-            double InputPrice(string good) => city.Output(good) >= city.Use(good)
-                ? sell(good) ?? ProducerPrice(good)
-                : buy(good) ?? sell(good) ?? ProducerPrice(good);
             foreach (var ind in city.Industries.Values)
             {
                 var capacity = ind.Capacity;
@@ -90,7 +96,7 @@ namespace Regions.Mod
                 // Like households, an industry reacts to changes from where it started, not to its starting position: it
                 // makes what it reported, and a rise in what its inputs cost per unit acts like the same fall in its selling
                 // price. (A plant that has always imported its inputs at a high price is not treated as failing on day one.)
-                var inputCost = inputs.Sum(kv => kv.Value * InputPrice(kv.Key));
+                var inputCost = InputCosts(city, settings, ind.IndustryId, buy, sell).Sum(c => c.Cost);
                 ind.ReferenceInputCost ??= inputCost;
                 var ratio = ((sell(ind.Good) ?? basePrice) - (inputCost - ind.ReferenceInputCost.Value)) / Math.Max(basePrice, 1e-9);
                 var wanted = Math.Min(capacity, ind.BaseOutput * Math.Pow(Math.Max(ratio, 1e-9), r.SupplyElasticity));
@@ -105,6 +111,36 @@ namespace Regions.Mod
                 ind.Output = Math.Max(0, Math.Min(capacity, ind.Output + Math.Max(-cap, Math.Min(cap, move))));
             }
             UpdateChainUse(city, settings);
+        }
+
+        /// <summary>
+        /// What an industry's inputs cost per unit it makes, input by input (settings: the industry's InputsPerUnit), in
+        /// good id order. What the city makes of an input itself costs what the city sells it at, the rest what it pays to
+        /// buy it in (MixedPrice; the producer price when neither is known). Their sum is what the margin is measured with.
+        /// </summary>
+        public static List<InputCost> InputCosts(CityModel city, ModelParameters settings, string industryId,
+                                                 Func<string, double?> buy, Func<string, double?> sell)
+        {
+            var inputs = settings.Industries.FirstOrDefault(i => i.Id == industryId)?.InputsPerUnit ?? new Dictionary<string, double>();
+            return inputs.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv =>
+            {
+                var producer = settings.Goods.FirstOrDefault(g => g.Id == kv.Key)?.ProducerPrice ?? 0;
+                var price = MixedPrice(city.Output(kv.Key), city.Use(kv.Key), sell(kv.Key) ?? producer, buy(kv.Key) ?? sell(kv.Key) ?? producer);
+                return new InputCost { Good = kv.Key, PerUnit = kv.Value, Price = price };
+            }).ToList();
+        }
+
+        /// <summary>
+        /// The price a city's users of a good pay on average: the share it makes itself at its own price, the rest at what
+        /// buying it in costs. Continuous (step 9c): it used to switch from one to the other as output crossed use, and a
+        /// factory using all of an input its city makes (a steel mill and its ore mine, at balance) then saw its input cost
+        /// jump each time its own output went a little over, and its output cycled.
+        /// </summary>
+        public static double MixedPrice(double output, double use, double own, double bought)
+        {
+            if (use <= 0 || output >= use) return own;
+            var share = Math.Max(0, output) / use;
+            return share * own + (1 - share) * bought;
         }
 
         /// <summary>
@@ -127,6 +163,36 @@ namespace Regions.Mod
                 if (wanted > 0) share = Math.Min(share, (g.Population + g.CommutersIn) / wanted);
             }
             return Math.Max(0, share);
+        }
+
+        /// <summary>
+        /// Who uses a good in a city that is being set up, by the good's stage (step 9c). Of the use the city reported, its
+        /// own factories' inputs (chain use) come first.
+        ///   - Stage not set: the rest is split between businesses and households (economy.businessShareOfUse), as before.
+        ///   - Raw good or part: no household use; the rest is other business use (for example construction).
+        ///   - Finished good, in a city with people: households use population x householdUsePerPerson (their use then
+        ///     follows spending per person and price); the rest of the reported use, if any, is other business use. A
+        ///     reported figure below chain plus household use is raised to it: people buy finished goods whatever was
+        ///     reported. Without people, the reported use is split as for a good with no stage.
+        /// Only goods the city reports take part (as everywhere: an unreported good is unknown, never zero). Run when a
+        /// city is built from its figures and when it is given people; it only moves use between business and households
+        /// before anything has reacted, so running it twice changes nothing.
+        /// </summary>
+        public static void SetUpHouseholdUse(CityModel city, ModelParameters settings)
+        {
+            var population = city.TotalPopulation();
+            foreach (var use in city.Uses.Values)
+            {
+                var good = settings.Goods.FirstOrDefault(g => g.Id == use.Good);
+                if (good?.Stage == null) continue;
+                var rest = use.BusinessUse + use.HouseholdBaseUse;
+                double households;
+                if (good.Stage != GoodStage.Finished) households = 0;
+                else if (city.People.Count > 0) households = population * good.HouseholdUsePerPerson;
+                else continue;
+                use.BusinessUse = Math.Max(0, rest - households);
+                use.HouseholdBaseUse = use.InitialHouseholdUse = use.HouseholdUse = households;
+            }
         }
 
         /// <summary>What the city's industries use up as inputs today, per good.</summary>

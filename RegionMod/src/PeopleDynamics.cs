@@ -34,6 +34,8 @@ namespace Regions.Mod
             foreach (var ind in city.Industries.Values) ind.Space = ind.Companies * settings.Economy.InitialSpaceRatio;
             Employment(city, settings);
             city.InitialSpending = Spending(city, settings);
+            // Now that it has people, households buy the finished goods it reports.
+            GoodsDynamics.SetUpHouseholdUse(city, settings);
         }
 
         /// <summary>

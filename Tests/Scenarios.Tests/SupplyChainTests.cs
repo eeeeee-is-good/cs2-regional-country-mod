@@ -6,8 +6,9 @@ using Xunit;
 namespace Regions.ScenarioTests;
 
 /// <summary>
-/// Step 8: supply chains, and output that follows what a producer can sell. "chains": Greenfield grows grain, Millbrook
-/// makes food from it (1 grain a unit), Ironvale mines ore and makes steel from it (2 ore a unit), Carford is the port.
+/// Step 8: supply chains, and output that follows what a producer can sell. "chains" (since step 9c): Greenfield grows
+/// grain, Millbrook makes food from it (1 grain a unit), Ironvale mines ore and makes steel from it (2 ore a unit),
+/// Petrolia makes plastics from oil, Carford, the port, makes cars from steel and plastics. Step 9c tests: FinishedGoodsTests.
 /// </summary>
 public class SupplyChainTests
 {
@@ -26,9 +27,13 @@ public class SupplyChainTests
     {
         var sim = Sim("chains");
         var millbrook = sim.City("millbrook");
-        Assert.Equal(1500, millbrook.Uses["Grain"].ChainUse, 9);                  // 1500 food a day needs 1500 grain
-        Assert.Equal(1600, millbrook.Use("Grain"), 9);                             // as reported: the rest is other use
-        Assert.Equal(2000, sim.City("ironvale").Uses["Ore"].ChainUse, 9);          // 1000 steel x 2 ore
+        Assert.Equal(2700, millbrook.Uses["Grain"].ChainUse, 9);                  // 2700 food a day needs 2700 grain
+        Assert.Equal(2700, millbrook.Use("Grain"), 9);                             // as reported
+        Assert.Equal(1200, sim.City("ironvale").Uses["Ore"].ChainUse, 9);          // 600 steel x 2 ore
+        var carford = sim.City("carford");
+        Assert.Equal(540, carford.Uses["Steel"].ChainUse, 9);                      // 270 cars x 2 steel
+        Assert.Equal(40, carford.Uses["Steel"].BusinessUse, 9);                    // the rest of the 580 reported: building
+        Assert.Equal(270, carford.Uses["Plastics"].ChainUse, 9);                   // 270 cars x 1 plastics
         sim.Run(1);
         var published = sim.Scenario.LatestSnapshots.Single(c => c.CityId == "millbrook").Resources.Single(r => r.ResourceId == "Grain");
         Assert.Equal(sim.City("millbrook").Use("Grain"), published.InputUsePerGameDay!.Value, 9);
@@ -59,20 +64,51 @@ public class SupplyChainTests
     }
 
     [Fact]
-    public void A_producer_that_loses_its_buyers_shrinks()
+    public void A_producer_that_loses_its_buyers_exports_at_the_world_s_fixed_price()
     {
-        // Corridor: the world's steel price falls 40%, so Carford imports instead of buying from Ironvale. Exporting does
-        // not pay for Ironvale (76.8 minus 50 freight to the port is far below its usual 100), so it makes only what its
-        // own city uses, plus a little headroom, and idle companies close.
-        var sim = Sim("corridor", s => s.Manifest.Parameters.Economy.ExitUtilisation = 0.7, people: true);
-        sim.Run(5);
-        var before = (Output: sim.City("ironvale").Output("Steel"), Companies: sim.Industry("ironvale").Companies);
-        sim.Settings.Goods.Single().WorldPrice *= 0.6;
-        sim.Run(120);
-        var ironvale = sim.City("ironvale");
-        Assert.InRange(ironvale.Output("Steel"), 0, ironvale.Use("Steel") * (1 + sim.Settings.Economy.SalesHeadroom) + 1);
-        Assert.True(ironvale.Output("Steel") < 0.8 * before.Output, $"output {before.Output} -> {ironvale.Output("Steel")}");
-        Assert.True(sim.Industry("ironvale").Companies < before.Companies - 0.3, $"companies {before.Companies} -> {sim.Industry("ironvale").Companies}");
+        // Corridor: the world's steel price falls 40%, so Carford imports instead of buying from Ironvale.
+        // Changed in step 9c. Before, exporting did not pay for Ironvale (76.8 minus 50 freight to the port is far below
+        // its usual 100), so it was capped at what its own city used plus a little headroom, and idle companies closed.
+        // In CS2 the world buys every export at the good's fixed price, with no freight taken off (step 10 reading). So
+        // Ironvale, which reaches Carford's port, exports its surplus at steel's export price: by default its producer
+        // price, 100, so it keeps making what it made. With a lower export price (here 40) its selling price is the
+        // average over what it sells (its own city's use at 100, the rest at 40): it earns less per unit and makes less
+        // through its margin, but is not capped: it still makes more than its city uses.
+        (double Before, double After, double Sell, double Use) Run(double? exportPrice)
+        {
+            var sim = Sim("corridor", s => s.Manifest.Parameters.Economy.ExitUtilisation = 0.7, people: true);
+            sim.Run(5);
+            var before = sim.City("ironvale").Output("Steel");
+            var steel = sim.Settings.Goods.Single();
+            steel.WorldPrice *= 0.6;
+            steel.ExportPrice = exportPrice;
+            Assert.Equal(exportPrice ?? 100, new LandedCostEngine().WorldExportPrice(sim.Scenario.ToState(), "ironvale", "Steel")!.Value, 9);
+            sim.Run(120);
+            return (before, sim.City("ironvale").Output("Steel"), sim.History[^1].Of("ironvale").SellApplied!.Value, sim.City("ironvale").Use("Steel"));
+        }
+        var usual = Run(null);
+        Assert.Equal(100, usual.Sell, 6);
+        Assert.InRange(usual.After, 0.99 * usual.Before, 1.01 * usual.Before);
+        var cheap = Run(40);
+        Assert.InRange(cheap.Sell, 40 + 1, 100 - 1);                        // between the export price and its usual price
+        Assert.True(cheap.After < 0.95 * cheap.Before, $"output {cheap.Before} -> {cheap.After}");
+        Assert.True(cheap.After > cheap.Use * 1.2, $"it still exports: makes {cheap.After}, uses {cheap.Use}");
+    }
+
+    [Fact]
+    public void A_surplus_sells_at_the_average_of_the_region_s_price_and_the_export_price()
+    {
+        // Corridor with no steel buyer but Ironvale itself (Carford imports from the world, 76.8 + 12 = 88.8 beats
+        // Ironvale's 138): of its 1000 a day, its city uses 700 at 100 and 300 are exported at 40.
+        var s = Scenarios.Build("corridor");
+        var steel = s.Manifest.Parameters.Goods.Single();
+        steel.WorldPrice = 76.8; steel.ExportPrice = 40;
+        var signals = SignalPlanner.Step(null, s.ToState(), new LandedCostEngine());
+        Assert.Equal((700 * 100 + 300 * 40) / 1000.0, signals.Signals.Single(x => x.CityId == "ironvale").Sell.Target!.Value, 9);
+        // Lonepeak cannot reach any world connection: it cannot export, so its target is its usual price (and it is capped
+        // at what it can sell instead).
+        Assert.Null(new LandedCostEngine().WorldExportPrice(s.ToState(), "lonepeak", "Steel"));
+        Assert.Equal(100, signals.Signals.Single(x => x.CityId == "lonepeak").Sell.Target!.Value, 9);
     }
 
     [Fact]
@@ -86,19 +122,25 @@ public class SupplyChainTests
     }
 
     [Fact]
-    public void Near_the_port_surplus_is_exported_at_what_the_world_pays()
+    public void The_world_pays_its_fixed_price_wherever_the_exporter_is()
     {
-        // Millbrook makes far more food than the region eats. The world pays 80 at Carford; from Millbrook that is 80 minus
-        // 8 by road and 7 to the port = 65, more than its usual 60, so it sells its surplus at 65.
+        // Changed in step 9c: the world used to pay its price minus freight to the port (Millbrook's food fetched 65 near
+        // the port). In CS2 it pays the good's fixed price with no freight taken off, so every city that can reach the
+        // port gets the same: the export price, by default the producer price.
         var sim = Sim("chains", s =>
         {
             var food = s.LatestSnapshots.Single(c => c.CityId == "millbrook").Resources.Single(r => r.ResourceId == "Food");
-            food.RealizedOutputPerGameDay = 4000; food.CapacityEstimatePerGameDay = 5000;
+            food.RealizedOutputPerGameDay = 4000; food.CapacityEstimatePerGameDay = 5000;    // far more than the region eats
         });
+        var engine = new LandedCostEngine();
         var state = sim.Scenario.ToState();
-        Assert.Equal(65, new LandedCostEngine().ExportNetback(state, "millbrook", "Food")!.Value, 6);
+        foreach (var city in new[] { "carford", "millbrook", "greenfield", "petrolia" })
+            Assert.Equal(60, engine.WorldExportPrice(state, city, "Food")!.Value, 9);
         sim.Run(1);
-        Assert.Equal(65, sim.History[^1].Of("millbrook", "Food").SellTarget!.Value, 6);
+        Assert.Equal(60, sim.History[^1].Of("millbrook", "Food").SellTarget!.Value, 9);   // its surplus sells at the usual price
+        sim.Settings.Goods.Single(g => g.Id == "Food").ExportPrice = 30;                   // a world glut: exports fetch 30
+        sim.Run(1);
+        Assert.InRange(sim.History[^1].Of("millbrook", "Food").SellTarget!.Value, 31, 59);
     }
 
     [Fact]

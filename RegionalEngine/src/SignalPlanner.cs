@@ -35,7 +35,8 @@ namespace Regions.Engine
         /// <summary>What the city pays to buy: the landed price of its selected offer.</summary>
         public PriceSignal Buy { get; set; } = new PriceSignal();
         /// <summary>What a producing city sells at, at its gate: base price plus any scarcity premium, or what exporting
-        /// fetches when part of its surplus finds no buyer in the region. Null target for non-producers.</summary>
+        /// fetches when part of its surplus finds no buyer in the region (the average of the two over its output). Null
+        /// target for non-producers.</summary>
         public PriceSignal Sell { get; set; } = new PriceSignal();
     }
 
@@ -87,12 +88,15 @@ namespace Regions.Engine
                     double? buyTarget = q.SelectedOfferIndex is int i ? q.Offers[i].LandedPrice : null;
                     double? sellTarget = markets.TryGetValue(city, out var market) ? market.GatePrice
                         : price != null && IsSurplusSupplier(latest, city, resourceId) ? basePrice : (double?)null;
-                    // Surplus no city in the region buys is exported when the world pays more than the usual price at the
-                    // city's gate (near a port, when the world pays well): then it sells at what exporting fetches. When
-                    // exporting does not pay, producers make only what the region buys instead (ModRuntime.Sellable).
-                    if (sellTarget != null && Unsold(latest, traffic, city, resourceId) > 0
-                        && engine.ExportNetback(state, city, resourceId) is double netback && netback > sellTarget)
-                        sellTarget = netback;
+                    // Surplus no city in the region buys is exported: the world always buys, at the good's fixed export
+                    // price (no freight taken off, as in CS2). The city's selling price is the average over what it sells:
+                    // what the region buys at its gate price, the unsold rest at the export price. With the default export
+                    // price (the producer price) a surplus sells at the usual price; with a lower one, the more it exports
+                    // the less it earns per unit, and the less it makes (its margin, not a cap). A city with no export
+                    // route makes only what the region buys (ModRuntime.Sellable).
+                    var unsold = sellTarget != null ? Unsold(latest, traffic, city, resourceId, market?.Load) : 0;
+                    if (unsold > 0 && engine.WorldExportPrice(state, city, resourceId) is double export)
+                        sellTarget = Blend(latest, city, resourceId, unsold, sellTarget!.Value, export);
 
                     prev.TryGetValue(city + "\u0000" + resourceId, out var before);
                     var isActive = active == null || active.Contains(city);
@@ -109,14 +113,26 @@ namespace Regions.Engine
             return next;
         }
 
-        /// <summary>A city's surplus of a good that no other city in the region buys, per day.</summary>
-        public static double Unsold(IReadOnlyDictionary<string, CitySnapshot> latest, TrafficState traffic, string city, string resourceId)
+        /// <summary>A city's surplus of a good that no other city in the region buys, per day. With scarcity pricing, what
+        /// its market says the region leans on it for (<paramref name="marketLoad"/>) counts as sold too: the flows are
+        /// averaged over the traffic solver's rounds and can split a buyer between this city and the world on a busy
+        /// road, while the market clears on the whole demand. A supplier its buyers overload has nothing unsold.</summary>
+        public static double Unsold(IReadOnlyDictionary<string, CitySnapshot> latest, TrafficState traffic, string city, string resourceId,
+                                    double? marketLoad = null)
         {
             if (!latest.TryGetValue(city, out var snapshot)) return 0;
             var obs = snapshot.Resources.FirstOrDefault(r => r.ResourceId == resourceId);
             if (obs?.RealizedOutputPerGameDay is not double output || obs.InputUsePerGameDay is not double use) return 0;
-            var unsold = output - use - traffic.SalesOf(city, resourceId);
+            var unsold = output - use - Math.Max(traffic.SalesOf(city, resourceId), marketLoad ?? 0);
             return unsold > 1e-6 * Math.Max(1, output) ? unsold : 0;
+        }
+
+        /// <summary>Average selling price over a city's output: what the region buys at <paramref name="gate"/>, the
+        /// unsold rest exported at <paramref name="export"/>.</summary>
+        private static double Blend(IReadOnlyDictionary<string, CitySnapshot> latest, string city, string resourceId, double unsold, double gate, double export)
+        {
+            var output = latest[city].Resources.First(r => r.ResourceId == resourceId).RealizedOutputPerGameDay!.Value;
+            return output > 0 ? (gate * (output - unsold) + export * unsold) / output : gate;
         }
 
         private static bool IsSurplusSupplier(IReadOnlyDictionary<string, CitySnapshot> latest, string city, string resourceId)
