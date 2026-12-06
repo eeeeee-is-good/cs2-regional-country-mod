@@ -94,6 +94,7 @@
   <div class="spacer"></div>
   <label class="sub" title="Which good the map and panels show">Showing <select id="good"></select></label>
   <select id="scenario" title="Load an example region"></select>
+  <button id="previous" title="Swap back to the map you had before the last example or import" hidden>Previous map</button>
   <button id="export" title="Download this region as a file">Export</button>
   <button id="import" title="Load a region file">Import</button>
   <input id="importFile" type="file" accept=".json,application/json" hidden>
@@ -1319,7 +1320,23 @@ function renderPlayChart() {
 }
 
 // ---------- header ----------
-async function loadScenario(name) { setModel(name === "__empty" ? await api("/api/empty") : await api(`/api/scenarios/${encodeURIComponent(name)}`)); }
+// Loading an example or a file replaces the map. The map it replaces is kept (PREVIOUS_KEY), and "Previous map" swaps
+// back, so a map is never lost to one click.
+const PREVIOUS_KEY = "regions-sandbox-model-previous";
+function renderPrevious() {
+  let has = false; try { has = !!localStorage.getItem(PREVIOUS_KEY); } catch { /* storage unavailable */ }
+  $("previous").hidden = !has;
+}
+function replaceModel(m) {
+  try { localStorage.setItem(PREVIOUS_KEY, JSON.stringify(model)); } catch { /* storage unavailable */ }
+  setModel(m);
+  renderPrevious();
+}
+$("previous").addEventListener("click", () => {
+  let prev = null; try { prev = JSON.parse(localStorage.getItem(PREVIOUS_KEY) || "null"); } catch { prev = null; }
+  if (prev) replaceModel(prev);
+});
+async function loadScenario(name) { replaceModel(name === "__empty" ? await api("/api/empty") : await api(`/api/scenarios/${encodeURIComponent(name)}`)); }
 
 $("scenario").addEventListener("change", async e => {
   const v = e.target.value; e.target.value = "";
@@ -1334,12 +1351,13 @@ $("export").addEventListener("click", () => {
 $("import").addEventListener("click", () => $("importFile").click());
 $("importFile").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { setModel(JSON.parse(await f.text())); } catch (err) { alert("Could not read that file: " + err.message); }
+  try { replaceModel(JSON.parse(await f.text())); } catch (err) { alert("Could not read that file: " + err.message); }
   e.target.value = "";
 });
 
 async function init() {
   renderToolbar();
+  renderPrevious();
   const scenarios = await api("/api/scenarios");
   $("scenario").innerHTML = `<option value="">Load an example…</option><option value="__empty">Empty map</option>` +
     scenarios.map(s => `<option value="${esc(s.name)}" title="${esc(s.description)}">${esc(s.name)}: ${esc(s.description.slice(0, 60))}${s.description.length > 60 ? "…" : ""}</option>`).join("");
