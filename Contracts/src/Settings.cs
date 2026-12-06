@@ -102,7 +102,9 @@ namespace Regions.Contracts
         /// could set (V-36 is false in CS2 1.7.0f1). The region's selling price is only reported. Kept so region files
         /// that have it still load.</summary>
         public bool ExportPrices { get; set; } = true;
-        /// <summary>Most the mod raises a price above the game's own, as a share of it (1 = up to double).</summary>
+        /// <summary>Most the mod moves the loaded city's import price away from the game's own, either way, as a share of it
+        /// (1 = from the good's fixed price up to double). Never below the good's fixed price: the game's import cost is
+        /// the fixed price plus a trade cost the mod rewrites, which cannot be negative (V-17).</summary>
         public double MaxPriceChange { get; set; } = 1.0;
         /// <summary>The loaded city can only take in people the region has to spare: migrants from linked cities and a
         /// trickle from abroad (V-33). Off: people arrive from nowhere, as in the unmodded game.</summary>

@@ -27,31 +27,32 @@ public class GameStandInTests
     }
 
     [Fact]
-    public void The_import_effect_only_raises_the_game_s_price_and_never_beyond_its_bound()
+    public void The_import_effect_stays_within_its_bound_and_never_below_the_fixed_price()
     {
-        var play = Start("G01", s => s.Effects.MaxPriceChange = 0.05);  // at most 5% above the game's 128
+        var play = Start("G01", s => s.Effects.MaxPriceChange = 0.05);  // at most 5% either way of the game's 128
         play.Load("carford");
         Assert.Equal(128 * 1.05, play.Play(1)[0].Of("carford").BuyApplied!.Value, 9);
-        Assert.Equal(134.4, ModRuntime.ImportEffect(500, 128, 0.05)!.Value, 9);
-        Assert.Equal(130, ModRuntime.ImportEffect(130, 128, 0.05)!.Value, 9);
-        // Step 10 reading (CS2 1.7.0f1): the game's import cost can only be raised (V-17). A cheaper regional price is
-        // not applied; it is only reported.
-        Assert.Null(ModRuntime.ImportEffect(0, 128, 0.05));
-        Assert.Null(ModRuntime.ImportEffect(128, 128, 0.05));
+        Assert.Equal(134.4, ModRuntime.ImportEffect(500, 128, 100, 0.05)!.Value, 9);
+        Assert.Equal(130, ModRuntime.ImportEffect(130, 128, 100, 0.05)!.Value, 9);
+        Assert.Equal(121.6, ModRuntime.ImportEffect(0, 128, 100, 0.05)!.Value, 9);
+        Assert.Null(ModRuntime.ImportEffect(128, 128, 100, 0.05));
+        // Step 10 reading (CS2 1.7.0f1, V-17): the import cost is the fixed price plus a trade cost the mod rewrites, which
+        // cannot be negative. So a cheap regional price lowers it, but never below the fixed price (here 100).
+        Assert.Equal(107, ModRuntime.ImportEffect(107, 128, 100, 1)!.Value, 9);
+        Assert.Equal(100, ModRuntime.ImportEffect(60, 128, 100, 1)!.Value, 9);
     }
 
     [Fact]
-    public void A_cheaper_regional_price_is_reported_not_applied()
+    public void A_cheaper_regional_price_lowers_the_import_price_down_to_the_fixed_price()
     {
         // G02: Ironvale's steel lands in Carford for less than the game's 128 (107, plus a scarcity premium: Ironvale has
-        // 300 spare for Carford's 500). Before step 9c the mod lowered Carford's import price to it; the game has no hook
-        // for that, so Carford pays 128 and the region's price is information.
+        // 300 spare for Carford's 500). The game's import cost is the fixed price (100) plus a trade cost the mod can
+        // rewrite (V-17), so Carford's import price comes down toward the region's, stepping MaxStepFraction a day.
         var play = Start("G02");
         play.Load("carford");
         var day = play.Play(1)[0].Of("carford");
-        Assert.Equal(128, day.BuyApplied!.Value, 9);
         Assert.InRange(day.RegionBuy!.Value, 107, 127);
-        Assert.Empty(play.Loaded!.ImportPrices);
+        Assert.InRange(day.BuyApplied!.Value, 100, 128 - 1e-6);
     }
 
     [Fact]
