@@ -78,11 +78,9 @@ public class CitySizesTests
         Assert.All(town, t => Assert.True(t.Population <= t.Homes + 1e-6 && t.Homes <= t.Zoned + 1e-6, $"{t}"));
         Assert.InRange(town.Min(t => t.Population), 0.5 * startPeople, double.MaxValue);
         Assert.InRange(town.Max(t => t.Population), 0, 1.5 * startPeople);
-        // Visitors: the metro's residents' trips (2.2% of them a day) all go to the only city in reach. Bounded by the
-        // trip shares, never more; but more visitors than the town has people (see PLAN.md 9f: an open question, not a
-        // fault: trips do not depend on how big the place visited is).
-        var v = play.Settings.Visits!;
-        var metroMost = days.Max(d => d.Cities.First(c => c.CityId == "metro").Population!.Value) * (v.DayTripShare + v.OvernightShare);
-        Assert.All(days.Zip(town), x => Assert.True(x.Second.VisitorsIn <= metroMost * (1 + 1e-9), $"day {x.First.Day}: {x.Second.VisitorsIn} visitors"));
+        // Visitors: the metro's residents' trips (2.2% of them a day, 4,400) used to all land on the only city in reach,
+        // more visitors than the town has people. Home now competes (visits.homeWeight): the metro's shops keep most of its
+        // residents home, so the town gets a few dozen a day (43-51 here), well under its own population.
+        Assert.All(days.Zip(town), x => Assert.True(x.Second.VisitorsIn <= 0.1 * x.Second.Population, $"day {x.First.Day}: {x.Second.VisitorsIn} visitors"));
     }
 }

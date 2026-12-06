@@ -58,10 +58,10 @@ public class VisitingTests
         // Spending is moved, never made or lost: the region's total is unchanged.
         Assert.Equal(before.Values.Sum(), cities.Sum(Spending), 6);
         Assert.Equal(cities.Sum(c => c.Uses[S].SpendingAway), cities.Sum(c => c.Uses[S].VisitorSpending), 6);
-        // The small towns' shops gain, the big city's lose a little: its residents shop in the towns, more of the towns'
-        // people visit the big city, but there are fewer of them.
-        Assert.True(Spending(cities.Single(c => c.CityId == "town")) > before["town"]);
-        Assert.True(Spending(cities.Single(c => c.CityId == "big")) < before["big"]);
+        // The big city's shops gain, the towns' lose a little: home competes with the destinations (visits.homeWeight,
+        // since step 9f), so the big city's residents mostly shop at home while the towns' residents go to its shops.
+        Assert.True(Spending(cities.Single(c => c.CityId == "town")) < before["town"]);
+        Assert.True(Spending(cities.Single(c => c.CityId == "big")) > before["big"]);
 
         // Every period of a long run too (with no tourists): what visitors spend is what residents spend away.
         for (var i = 0; i < 100; i++)
@@ -150,7 +150,8 @@ public class VisitingTests
         Assert.DoesNotContain(members, m => m.Contains("Visit") || m.Contains("Tourist") || m.Contains("Trip"));
 
         // Corridor: Carford (loaded) and Midway (closed) are joined by a 60 km road; Ironvale is 300 km from Midway.
-        var play = PlaySessionTests.Start("corridor");
+        // homeWeight 0: all its trips are credited to the region (with home competing, only a share is; tested below).
+        var play = PlaySessionTests.Start("corridor", edit: p => p.Visits!.HomeWeight = 0);
         play.Load("carford");
         play.Play(1);
         var game = play.Game.Running!;
@@ -188,7 +189,8 @@ public class VisitingTests
         // Lonepeak (cut off), so Carford and Midway are both closed and visit each other over that road.
         DayRecord Run(double tripLoad)
         {
-            var play = PlaySessionTests.Start("corridor", edit: p => { p.Scarcity = null; p.Congestion = new CongestionRule(); p.Visits!.TripLoad = tripLoad; });
+            var play = PlaySessionTests.Start("corridor", edit: p => { p.Scarcity = null; p.Congestion = new CongestionRule(); p.Visits!.TripLoad = tripLoad;
+                                                                                  p.Visits.HomeWeight = 0; });   // everyone who would travel does (as in 9e): a busy road
             play.Load("lonepeak");
             var days = play.Play(30);
             var visitors = play.Clock.VisitorTrips.TryGetValue("mc-road-01", out var v) ? v : 0;
@@ -236,7 +238,8 @@ public class VisitingTests
         // Town is visited from the big city: its services use includes the visitors. Saved (published) and estimated again
         // from its figures, the visitors' spending is not taken for its own: the next period's visits come on top of the
         // same use as before.
-        var sim = Region(p => p.Visits!.TouristRate = 0, new[] { ("big", 30000.0), ("town", 4000.0) }, ("l1", "big", "town", 20, false));
+        // homeWeight 0: the big city's residents travel as in 9e, so the town gets more visitors than it sends out.
+        var sim = Region(p => { p.Visits!.TouristRate = 0; p.Visits.HomeWeight = 0; }, new[] { ("big", 30000.0), ("town", 4000.0) }, ("l1", "big", "town", 20, false));
         sim.Run(5);
         var town = sim.City("town");
         Assert.True(town.Uses[S].VisitorSpending > town.Uses[S].SpendingAway);
@@ -306,10 +309,11 @@ public class VisitingTests
         var a = Playground.Playground.Analyze(model);
         Assert.Empty(a.Errors);
         var g = a.Estimates["greenfield"];
-        Assert.InRange(g.VisitorsIn, 67, 77);                    // "about 72 visitors a day from the region's cities"
+        _out.WriteLine($"day 0: gm-road {a.LinkVisitors["gm-road"]:F1}; Greenfield in {g.VisitorsIn:F1}, tourists {g.TouristsIn:F1}, out {g.VisitorsOut:F1}");
+        Assert.InRange(g.VisitorsIn, 38, 45);                    // "about 42 visitors a day from the region's cities"
         Assert.InRange(g.TouristsIn, 115, 125);                  // "120 tourists from abroad"
-        Assert.InRange(g.VisitorsOut, 170, 182);                 // "176 of its residents away"
-        Assert.InRange(a.LinkVisitors["gm-road"], 240, 256);     // "about 248 visitors a day"
+        Assert.InRange(g.VisitorsOut, 68, 76);                   // "72 of its residents away"
+        Assert.InRange(a.LinkVisitors["gm-road"], 108, 120);     // "about 114 visitors a day"
         _out.WriteLine($"day 0: gm-road {a.LinkVisitors["gm-road"]:F0} visitors; Greenfield {g.VisitorsIn:F0} visitors in, {g.TouristsIn:F0} tourists, {g.VisitorsOut:F0} out, spend {g.VisitorSpending:F0} in, {g.SpendingAway:F0} away; links {string.Join(", ", a.LinkVisitors.Select(kv => $"{kv.Key} {kv.Value:F0}"))}");
 
         // Start, load Millbrook, play 30 days; then again with visiting switched off.
@@ -330,9 +334,9 @@ public class VisitingTests
         _out.WriteLine($"day 30: Greenfield {gf.VisitorsIn:F0} visitors in, {gf.TouristsIn:F0} tourists, {gf.VisitorsOut:F0} out; Millbrook (loaded) {mb.VisitorsIn:F0} in, {mb.TouristsIn:F0} tourists, {mb.VisitorsOut:F0} out; gm-road {on.Clock.VisitorTrips.GetValueOrDefault("gm-road"):F0}; Greenfield's shops sell {on.Shops:F0}, {off.Shops:F0} with visiting off");
         Assert.InRange(mb.VisitorsOut!.Value, 212, 228);          // "the game's own, about 220 a day"
         Assert.Equal(0, mb.VisitorsIn!.Value, 9);                 // the mod adds no visitors to the loaded city
-        Assert.InRange(gf.VisitorsIn!.Value, 67, 77);             // "still about 72 visitors a day"
+        Assert.InRange(gf.VisitorsIn!.Value, 38, 46);             // "about 42 visitors a day" (home competes for Millbrook's trips too)
         Assert.Equal(0, gf.VisitorsOut!.Value, 9);                // "its own residents stay home"
-        Assert.InRange(on.Shops, 9180, 9280);                     // "about 9,230 a day"
+        Assert.InRange(on.Shops, 9160, 9260);                     // "about 9,210 a day"
         Assert.InRange(off.Shops, 8950, 9050);                    // "against 9,000 with visiting switched off"
     }
 }

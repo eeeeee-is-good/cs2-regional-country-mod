@@ -210,7 +210,7 @@ namespace Regions.Mod
             var traffic = _engine.Traffic(state);
             // Step 9e: the loaded city's residents' trips out, as the game made them (read only, V-42), are credited to the
             // closed cities they can reach. The mod never adds visitors to the loaded city: its tourists are the game's own.
-            PeopleDynamics.Step(closed, region, (c, g) => traffic.SalesOf(c, g), commuters, visitors, TripsOutOf(live));
+            PeopleDynamics.Step(closed, region, (c, g) => traffic.SalesOf(c, g), commuters, visitors, TripsOutOf(live, settings));
 
             CommuteAndOffer(next, game, live, region, byId, commuters);
             next.CommuterLoads = new SortedDictionary<string, double>(
@@ -395,9 +395,14 @@ namespace Regions.Mod
         }
 
         /// <summary>The loaded city's residents' trips out, from its figures (step 9e, V-42 read only); none when not reported.</summary>
-        private static IReadOnlyList<TripsOut> TripsOutOf(CitySnapshot live) => live.Visits == null
+        private static IReadOnlyList<TripsOut> TripsOutOf(CitySnapshot live, ModelParameters settings) => live.Visits == null
             ? Array.Empty<TripsOut>()
-            : new[] { new TripsOut { FromCityId = live.CityId, DayTrips = live.Visits.DayTripsOut ?? 0, OvernightStays = live.Visits.OvernightStaysOut ?? 0 } };
+            : new[] { new TripsOut
+            {
+                FromCityId = live.CityId, DayTrips = live.Visits.DayTripsOut ?? 0, OvernightStays = live.Visits.OvernightStaysOut ?? 0,
+                // Its shops' capacity for the visit good, as for closed cities (PeopleDynamics.Attraction).
+                HomeAttraction = live.Resources.FirstOrDefault(r => r.ResourceId == settings.Visits?.Good)?.CapacityEstimatePerGameDay ?? 0,
+            } };
 
         private static SortedDictionary<string, double> Populations(CitySnapshot figures) =>
             new SortedDictionary<string, double>(figures.People.ToDictionary(g => g.GroupId, g => g.Population ?? 0), StringComparer.Ordinal);

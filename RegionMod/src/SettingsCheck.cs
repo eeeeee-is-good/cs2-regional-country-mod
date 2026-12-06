@@ -139,6 +139,7 @@ namespace Regions.Mod
                 NonNegative("visits.touristRate", v.TouristRate);
                 NonNegative("visits.touristSpending", v.TouristSpending);
                 NonNegative("visits.tripLoad", v.TripLoad);
+                NonNegative("visits.homeWeight", v.HomeWeight);
             }
             if (!(s.Game.ImportVolumeThreshold > 0 && !double.IsInfinity(s.Game.ImportVolumeThreshold)))
                 p.Add($"game.importVolumeThreshold must be a number > 0, got {s.Game.ImportVolumeThreshold}");
