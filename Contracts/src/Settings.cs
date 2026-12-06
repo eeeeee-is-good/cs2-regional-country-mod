@@ -148,8 +148,9 @@ namespace Regions.Contracts
         public double FreeHousingTarget { get; set; } = 0.05;
         /// <summary>...and unemployment is below this.</summary>
         public double HousingDemandUnemployment { get; set; } = 0.08;
-        /// <summary>Most of a group that may leave a city per period: moves to other cities and departures abroad together.
-        /// Closed cities only; the game itself decides in the loaded city.</summary>
+        /// <summary>Most of a group that may leave a closed city per period: moves to other closed cities and departures
+        /// abroad together; moves into the loaded city are held to the same share. People leaving the loaded city are not
+        /// capped: the game itself decides that.</summary>
         public double MaxDepartureShare { get; set; } = 0.01;
         /// <summary>Daily commuting is possible over a direct link no longer than this.</summary>
         public double CommuteMaxKm { get; set; } = 60;
