@@ -58,6 +58,17 @@ namespace Regions.Engine
             {
                 if (!Num.IsFiniteNonNegative(c.FixedCost)) p.Add($"modeCosts[{c.Mode}]: fixedCost must be finite and >= 0");
                 if (!Num.IsFiniteNonNegative(c.CostPerKm)) p.Add($"modeCosts[{c.Mode}]: costPerKm must be finite and >= 0");
+                if (!Num.IsFiniteNonNegative(c.CapacityPerDay)) p.Add($"modeCosts[{c.Mode}]: capacityPerDay must be finite and >= 0");
+            }
+            foreach (var l in m.Links.Where(l => l.CapacityPerDay != null && !Num.IsFiniteNonNegative(l.CapacityPerDay)))
+                p.Add($"links[{l.LinkId}]: capacityPerDay must be finite and >= 0, or empty for the mode's default");
+            foreach (var g in m.WorldGateways.Where(g => g.CapacityPerDay != null && !Num.IsFiniteNonNegative(g.CapacityPerDay)))
+                p.Add($"worldGateways[{g.CityId}/{g.EndpointKey}]: capacityPerDay must be finite and >= 0, or empty for the mode's default");
+            if (m.Parameters.Congestion is CongestionRule cr)
+            {
+                if (!Num.IsFiniteNonNegative(cr.Alpha)) p.Add("congestion.alpha must be finite and >= 0");
+                if (!Num.IsFiniteNonNegative(cr.Power)) p.Add("congestion.power must be finite and >= 0");
+                if (!Num.IsFinite(cr.MaxMultiplier) || cr.MaxMultiplier < 1) p.Add("congestion.maxMultiplier must be finite and >= 1");
             }
 
             var priceIds = new HashSet<string>(StringComparer.Ordinal);

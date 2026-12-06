@@ -1,21 +1,59 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Regions.Contracts;
 
 namespace Regions.Engine
 {
     /// <summary>
     /// What one good costs delivered to one city. Each supplier city offers its spare at the producer price plus any
-    /// scarcity premium plus freight along the cheapest usable route; each world connection of the destination offers
-    /// world goods plus freight plus the import tariff. The cheapest eligible offer wins.
+    /// scarcity premium plus freight (and congestion) along the cheapest usable route; each world connection of the
+    /// destination offers world goods plus freight (and congestion) plus the import tariff. The cheapest eligible offer
+    /// wins. Congestion depends on the flows of every good, so the region's traffic is solved once per RegionState and
+    /// reused by every quote on it (a RegionState must not be changed after it has been quoted).
     /// Pure and deterministic: no files, no clock, no randomness, ordinal sorting everywhere. A modeled price, never a
     /// shipment. The result is its own explanation: every offer considered, with its reason or price parts.
     /// </summary>
     public sealed class LandedCostEngine
     {
-        /// <summary>0.6.0: simplified model (docs/PLAN.md): no data ageing, subsidies or replay hashes.</summary>
-        public const string EngineVersion = "0.6.0";
+        /// <summary>0.6.0: simplified model (docs/PLAN.md): no data ageing, subsidies or replay hashes.
+        /// 0.7.0: goods from the settings; congestion and flows (plan step 5).</summary>
+        public const string EngineVersion = "0.7.0";
+
+        private sealed class Solution
+        {
+            public Solution(TrafficState traffic) => Traffic = traffic;
+            public TrafficState Traffic { get; }
+            public Dictionary<string, QuoteContext> Contexts { get; } = new Dictionary<string, QuoteContext>(StringComparer.Ordinal);
+        }
+
+        private readonly ConditionalWeakTable<RegionState, Solution> _solutions = new ConditionalWeakTable<RegionState, Solution>();
+
+        private Solution Solve(RegionState state) => _solutions.GetValue(state, s =>
+        {
+            var problems = RegionStateValidator.Validate(s);
+            if (problems.Count > 0) throw new RegionStateException(problems);
+            return new Solution(TrafficSolver.Solve(s));
+        });
+
+        private QuoteContext Context(RegionState state, string resourceId)
+        {
+            var solution = Solve(state);
+            lock (solution.Contexts)
+            {
+                if (!solution.Contexts.TryGetValue(resourceId, out var ctx))
+                    solution.Contexts[resourceId] = ctx = QuoteContext.Create(state, resourceId, solution.Traffic);
+                return ctx;
+            }
+        }
+
+        /// <summary>How busy every link and world connection is, and where each city buys each good.</summary>
+        public TrafficState Traffic(RegionState state)
+        {
+            if (state == null) throw new ArgumentNullException(nameof(state));
+            return Solve(state).Traffic;
+        }
 
         private static readonly TransportMode[] AllModes =
             (TransportMode[])System.Enum.GetValues(typeof(TransportMode));
@@ -27,9 +65,7 @@ namespace Regions.Engine
         public IReadOnlyList<SupplierMarket> Markets(RegionState state, string resourceId)
         {
             if (state == null) throw new ArgumentNullException(nameof(state));
-            var problems = RegionStateValidator.Validate(state);
-            if (problems.Count > 0) throw new RegionStateException(problems);
-            return QuoteContext.Create(state, resourceId).Markets;
+            return Context(state, resourceId).Markets;
         }
 
         public QuoteResult Quote(RegionState state, QuoteRequest request)
@@ -44,8 +80,22 @@ namespace Regions.Engine
                 problems.Add($"request: destination city {request.DestCityId} is not in the region");
             if (problems.Count > 0) throw new RegionStateException(problems);
 
-            var ctx = QuoteContext.Create(state, request.ResourceId);
             var dest = request.DestCityId;
+            var (offers, selected) = BuildOffers(Context(state, request.ResourceId), dest);
+            return new QuoteResult
+            {
+                DestCityId = dest,
+                ResourceId = request.ResourceId,
+                EngineVersion = EngineVersion,
+                Offers = offers,
+                SelectedOfferIndex = selected,
+            };
+        }
+
+        /// <summary>Every offer for one destination, and the cheapest eligible one (ties go to the earlier offer).</summary>
+        internal static (List<Offer> Offers, int? Selected) BuildOffers(QuoteContext ctx, string dest)
+        {
+            var m = ctx.Manifest;
             var offers = new List<Offer>();
 
             // One offer per supplier city whose latest snapshot reports this good, ordered by city id.
@@ -68,15 +118,7 @@ namespace Regions.Engine
                 if (!offers[i].Eligible) continue;
                 if (selected == null || offers[i].LandedPrice!.Value < offers[selected.Value].LandedPrice!.Value) selected = i;
             }
-
-            return new QuoteResult
-            {
-                DestCityId = dest,
-                ResourceId = request.ResourceId,
-                EngineVersion = EngineVersion,
-                Offers = offers,
-                SelectedOfferIndex = selected,
-            };
+            return (offers, selected);
         }
 
         // Exclusion order: UnknownResource, then NoPath or ModeIncompatible, then UnknownSupply, then NoSupply.
@@ -99,7 +141,7 @@ namespace Regions.Engine
 
             offer.Path = route.LinkIds.ToList();
             // Trade between the region's cities pays no customs. Scarcity raises the supplier's price.
-            return Price(offer, ctx.Good!.ProducerPrice, ctx.PremiumOf(origin), route.Cost, tariff: 0);
+            return Price(offer, ctx.Good!.ProducerPrice, ctx.PremiumOf(origin), route.BaseCost, route.Congestion, tariff: 0);
         }
 
         // World offers: UnknownResource, then NoWorldGateway (connection or mode cost missing), then ModeIncompatible.
@@ -115,16 +157,18 @@ namespace Regions.Engine
             var freight = cost.FixedCost + cost.CostPerKm * gw.DistanceKm;
             if (!Num.IsFinite(freight))
                 throw new RegionStateException(new[] { $"worldGateways[{gw.CityId}/{gw.EndpointKey}]: freight cost overflows" });
+            var congestion = freight * (ctx.Traffic.GatewayMultiplier(gw.CityId, gw.EndpointKey) - 1);
             var world = ctx.Good.WorldPrice;
             // World goods pay customs; regional scarcity never applies to them.
-            return Price(offer, world, scarcity: 0, freight, tariff: ctx.TariffFor(world));
+            return Price(offer, world, scarcity: 0, freight, congestion, tariff: ctx.TariffFor(world));
         }
 
-        private static Offer Price(Offer offer, double producerPrice, double scarcity, double freight, double tariff)
+        private static Offer Price(Offer offer, double producerPrice, double scarcity, double freight, double congestion, double tariff)
         {
-            var landed = producerPrice + scarcity + freight + tariff;
-            if (!Num.IsFiniteNonNegative(tariff) || !Num.IsFiniteNonNegative(scarcity))
-                throw new RegionStateException(new[] { $"price parts out of range (scarcity {scarcity}, tariff {tariff})" });
+            congestion = Math.Max(0, congestion); // a rounding difference never makes a route cheaper than normal
+            var landed = producerPrice + scarcity + freight + congestion + tariff;
+            if (!Num.IsFiniteNonNegative(tariff) || !Num.IsFiniteNonNegative(scarcity) || !Num.IsFinite(congestion))
+                throw new RegionStateException(new[] { $"price parts out of range (scarcity {scarcity}, congestion {congestion}, tariff {tariff})" });
             if (!Num.IsFiniteNonNegative(landed))
                 throw new RegionStateException(new[] { $"landed price is not finite and non-negative ({landed})" });
 
@@ -133,6 +177,7 @@ namespace Regions.Engine
             offer.ProducerPrice = producerPrice;
             offer.ScarcityPremium = scarcity;
             offer.Freight = freight;
+            offer.Congestion = congestion;
             offer.Tariff = tariff;
             offer.LandedPrice = landed;
             return offer;
@@ -143,7 +188,7 @@ namespace Regions.Engine
             offer.Eligible = false;
             offer.ExcludedReason = reason;
             offer.Path = new List<string>();
-            offer.ProducerPrice = offer.ScarcityPremium = offer.Freight = offer.Tariff = offer.LandedPrice = null;
+            offer.ProducerPrice = offer.ScarcityPremium = offer.Freight = offer.Congestion = offer.Tariff = offer.LandedPrice = null;
             return offer;
         }
     }
@@ -154,21 +199,22 @@ namespace Regions.Engine
         private readonly Dictionary<string, Route?> _routes = new Dictionary<string, Route?>(StringComparer.Ordinal);
         private Dictionary<string, double> _premiums = new Dictionary<string, double>(StringComparer.Ordinal);
 
-        private QuoteContext(RegionState state, string resourceId)
+        private QuoteContext(RegionState state, string resourceId, TrafficState traffic)
         {
             State = state;
             Manifest = state.Manifest;
             ResourceId = resourceId;
+            Traffic = traffic;
             Latest = state.Snapshots.ToDictionary(s => s.CityId, StringComparer.Ordinal);
-            Graph = new RouteGraph(Manifest, Latest);
+            Graph = new RouteGraph(Manifest, Latest, traffic.LinkMultiplier);
             Costs = Manifest.Parameters.ModeCosts.ToDictionary(c => c.Mode);
             Good = state.Good(resourceId);
             Tariff = PolicyEvaluator.TariffFor(Manifest, resourceId);
         }
 
-        public static QuoteContext Create(RegionState state, string resourceId)
+        public static QuoteContext Create(RegionState state, string resourceId, TrafficState traffic)
         {
-            var ctx = new QuoteContext(state, resourceId);
+            var ctx = new QuoteContext(state, resourceId, traffic);
             // Scarcity needs routes, the tariff and world offers, so it is solved last.
             ctx.Markets = ScarcityEvaluator.Solve(ctx);
             ctx._premiums = ctx.Markets.ToDictionary(x => x.CityId, x => x.Premium, StringComparer.Ordinal);
@@ -178,6 +224,7 @@ namespace Regions.Engine
         public RegionState State { get; }
         public RegionManifest Manifest { get; }
         public string ResourceId { get; }
+        public TrafficState Traffic { get; }
         public Dictionary<string, CitySnapshot> Latest { get; }
         public RouteGraph Graph { get; }
         public Dictionary<TransportMode, ModeCost> Costs { get; }

@@ -146,6 +146,8 @@ public class PlaySessionTests
     {
         var region = RandomRegions.Build(seed);
         region.Manifest.Parameters.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
+        region.Manifest.Parameters.Congestion = new CongestionRule();
+        foreach (var c in region.Manifest.Parameters.ModeCosts) c.CapacityPerDay = 300;   // busy roads
         var play = PlaySession.Start(new MemoryRegionStorage(), new GameSaves(), region.Manifest, region.LatestSnapshots);
         var rng = new Random(seed);
         var ids = region.Manifest.Cities.Select(c => c.CityId).ToList();

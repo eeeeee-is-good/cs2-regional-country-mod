@@ -47,8 +47,9 @@ simulator checks the rest (`SettingsCheck`), and both report problems in words.
 See `RegionalEngine/src/LandedCostEngine.cs`.
 
 - **Offers:** one per other city that reports the good, plus one per world connection of the destination.
-- **City offer:** producer price + scarcity premium + freight along the cheapest usable route. No customs between cities.
-- **World offer:** world price + freight to the city + the import tariff (`worldPrice × adValoremPercent / 100 + specificPerUnit`).
+- **City offer:** producer price + scarcity premium + freight + congestion along the cheapest usable route. No customs between cities.
+- **World offer:** world price + freight to the city + congestion at its world connection + the import tariff (`worldPrice × adValoremPercent / 100 + specificPerUnit`).
+- **Congestion** (when `parameters.congestion` is set; `Traffic.cs`): every link and world connection has a capacity per day (the link's own, or its mode's). Freight on it is multiplied by `min(maxMultiplier, 1 + alpha × (flow / capacity) ^ power)`: about the same when quiet, 15% dearer at capacity by default, steeply dearer beyond, never above the ceiling. Flows are all goods together. The engine works out flows and prices together: each round every city with a shortage buys from its cheapest offer at the current freight, the goods go on the links of the route, and freight is recalculated; rounds are averaged until flows settle, so a city may buy from more than one place. Solved once per region state and shared by every quote on it.
 - **Freight per link:** `fixedCost + costPerKm × distanceKm`. A link is usable when it is not broken, its mode has a cost, the good can travel by that mode, and both ends are transport connections that list the mode. Utility connections never carry goods.
 - **Spare to sell:** `output − local use`, capped by capacity when capacity is known (`SupplyRule.cs`).
 - **Demand:** `local use − output` when both are known (`DemandRule`).
@@ -64,9 +65,10 @@ A quote is a modeled price, never a shipment.
 
 ## Guarantees the tests check
 
-- Every price is made of finite, non-negative parts that add up.
+- Every price is made of finite, non-negative parts that add up, congestion included, and congestion never exceeds its ceiling.
+- With congestion alone, more capacity on a link never makes any price higher. With scarcity pricing as well, it can raise a price slightly (a wider road lets more cities compete for the same producer); in the random-region tests, by under 1%.
 - A region city's price is at least the producer price; its premium stays within the cap.
 - What a city pays is never more than importing from the world, when it can import.
-- More supply never raises a price; more demand never lowers one.
+- Without congestion, more supply never raises a price and more demand never lowers one. With congestion, extra supply can draw traffic onto a road another city also uses.
 - Adding a route never makes any offer dearer.
 - The same inputs always give the same quote.

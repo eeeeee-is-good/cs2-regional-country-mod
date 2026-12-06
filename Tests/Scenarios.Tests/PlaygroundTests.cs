@@ -18,11 +18,9 @@ public class PlaygroundTests
     public void Sandbox_gives_the_same_prices_as_the_engine_for_every_scenario(string name)
     {
         var scenario = Simulator.Scenarios.Build(name);
-        // The sandbox opens examples with its default scarcity rule on; compare against the engine with the same rule.
-        scenario.Manifest.Parameters.Scarcity ??= new ScarcityRule
-        {
-            PremiumSlope = Playground.Playground.DefaultSettings().Scarcity!.PremiumSlope, MaxPremium = Playground.Playground.DefaultSettings().Scarcity!.MaxPremium,
-        };
+        // The sandbox opens examples with its default scarcity and congestion rules on; compare against the engine with the same.
+        scenario.Manifest.Parameters.Scarcity ??= Playground.Playground.DefaultSettings().Scarcity;
+        scenario.Manifest.Parameters.Congestion ??= Playground.Playground.DefaultSettings().Congestion;
         var direct = scenario.ToState();
         var model = Playground.Playground.FromScenario(Simulator.Scenarios.Build(name));
         var analysis = Playground.Playground.Analyze(model);
@@ -83,6 +81,7 @@ public class PlaygroundTests
     {
         // A small region drawn from scratch, like a player would: a producer, a consumer, a road between them.
         var model = Playground.Playground.Empty();
+        model.Settings.Congestion = null; // exact freight
         model.Cities.Add(new PlaygroundCity { Id = "city-1", Name = "Mill", X = 100, Y = 100, Goods = { ["Steel"] = new PlaygroundGood { Output = 1000, InputUse = 200, Capacity = 900 } } });
         model.Cities.Add(new PlaygroundCity { Id = "city-2", Name = "Town", X = 400, Y = 100, WorldGatewayKm = 50, Goods = { ["Steel"] = new PlaygroundGood { Output = 0, InputUse = 300, Capacity = 0 } } });
         model.Links.Add(new PlaygroundLink { Id = "link-1", A = "city-1", B = "city-2", Mode = TransportMode.Road, DistanceKm = 300, AutoDistance = true });

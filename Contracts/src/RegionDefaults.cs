@@ -4,7 +4,8 @@ namespace Regions.Contracts
 {
     /// <summary>
     /// The default settings for a new region. Every number here is a model input you can change in the region file or
-    /// the sandbox; none of them is a game constant. Scarcity pricing is off by default here (the sandbox switches it on).
+    /// the sandbox; none of them is a game constant. Scarcity pricing and congestion are off by default here (the sandbox
+    /// switches them on).
     /// </summary>
     public static class RegionDefaults
     {
@@ -22,9 +23,9 @@ namespace Regions.Contracts
             },
             ModeCosts =
             {
-                new ModeCost { Mode = TransportMode.Road, FixedCost = 2, CostPerKm = 0.1 },
-                new ModeCost { Mode = TransportMode.Rail, FixedCost = 18, CostPerKm = 0.04 },
-                new ModeCost { Mode = TransportMode.Ship, FixedCost = 30, CostPerKm = 0.01 },
+                new ModeCost { Mode = TransportMode.Road, FixedCost = 2, CostPerKm = 0.1, CapacityPerDay = 1000 },
+                new ModeCost { Mode = TransportMode.Rail, FixedCost = 18, CostPerKm = 0.04, CapacityPerDay = 3000 },
+                new ModeCost { Mode = TransportMode.Ship, FixedCost = 30, CostPerKm = 0.01, CapacityPerDay = 8000 },
             },
         };
 

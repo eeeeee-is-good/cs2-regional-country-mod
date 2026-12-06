@@ -51,6 +51,8 @@ namespace Regions.Contracts
         public bool Bidirectional { get; set; } = true;
         /// <summary>A broken link carries nothing.</summary>
         public bool Broken { get; set; }
+        /// <summary>Goods per day it carries before it starts to get crowded; null = the mode's default (modeCosts).</summary>
+        public double? CapacityPerDay { get; set; }
     }
 
     /// <summary>A city's connection to the world market through one of its outside connections.</summary>
@@ -60,6 +62,8 @@ namespace Regions.Contracts
         public string EndpointKey { get; set; } = "";
         public TransportMode Mode { get; set; }
         public double DistanceKm { get; set; }
+        /// <summary>Goods per day through this connection before it gets crowded; null = the mode's default.</summary>
+        public double? CapacityPerDay { get; set; }
     }
 
     /// <summary>
@@ -79,6 +83,8 @@ namespace Regions.Contracts
         public List<ImportTariff> ImportTariffs { get; set; } = new List<ImportTariff>();
         /// <summary>null = no scarcity pricing: suppliers sell any quantity at the producer price.</summary>
         public ScarcityRule? Scarcity { get; set; }
+        /// <summary>null = no congestion: freight is the same however busy a link is.</summary>
+        public CongestionRule? Congestion { get; set; }
         public PriceRule Prices { get; set; } = new PriceRule();
         public EconomyRule Economy { get; set; } = new EconomyRule();
         public PeopleRule People { get; set; } = new PeopleRule();
@@ -99,6 +105,20 @@ namespace Regions.Contracts
         public double MaxPremium { get; set; }
     }
 
+    /// <summary>
+    /// Congestion: freight on a link or world connection rises with how busy it is, with no hard limit:
+    ///   multiplier = min(MaxMultiplier, 1 + Alpha x (flow / capacity) ^ Power)
+    /// Almost flat when quiet, Alpha dearer at capacity, steeply dearer beyond it, never above MaxMultiplier.
+    /// (The standard traffic engineering curve; defaults 0.15 and 4.)
+    /// </summary>
+    public sealed class CongestionRule
+    {
+        public double Alpha { get; set; } = 0.15;
+        public double Power { get; set; } = 4;
+        /// <summary>Most freight can grow, as a multiple of normal freight.</summary>
+        public double MaxMultiplier { get; set; } = 4;
+    }
+
     /// <summary>Customs on world goods of one resource: worldProducerPrice x AdValoremPercent/100 + SpecificPerUnit.
     /// Never charged on trade between the region's cities.</summary>
     public sealed class ImportTariff
@@ -114,5 +134,7 @@ namespace Regions.Contracts
         /// <summary>Charged once per link travelled.</summary>
         public double FixedCost { get; set; }
         public double CostPerKm { get; set; }
+        /// <summary>Goods per day a link of this mode carries before it gets crowded, unless the link says otherwise.</summary>
+        public double CapacityPerDay { get; set; } = 1000;
     }
 }

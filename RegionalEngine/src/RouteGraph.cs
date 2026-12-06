@@ -5,11 +5,15 @@ using Regions.Contracts;
 
 namespace Regions.Engine
 {
-    /// <summary>A cheapest path: link ids in traversal order and the summed freight.</summary>
+    /// <summary>A cheapest path: link ids in traversal order, the summed freight, and the part of it due to congestion.</summary>
     public sealed class Route
     {
-        public Route(double cost, IReadOnlyList<string> linkIds) { Cost = cost; LinkIds = linkIds; }
+        public Route(double cost, double baseCost, IReadOnlyList<string> linkIds) { Cost = cost; BaseCost = baseCost; LinkIds = linkIds; }
+        /// <summary>Freight including congestion.</summary>
         public double Cost { get; }
+        /// <summary>Freight at normal cost.</summary>
+        public double BaseCost { get; }
+        public double Congestion => Cost - BaseCost;
         public IReadOnlyList<string> LinkIds { get; }
     }
 
@@ -25,29 +29,32 @@ namespace Regions.Engine
 
         private sealed class Edge
         {
-            public Edge(string from, string to, string linkId, TransportMode mode, double cost)
-            { From = from; To = to; LinkId = linkId; Mode = mode; Cost = cost; }
+            public Edge(string from, string to, string linkId, TransportMode mode, double cost, double baseCost)
+            { From = from; To = to; LinkId = linkId; Mode = mode; Cost = cost; BaseCost = baseCost; }
             public string From { get; }
             public string To { get; }
             public string LinkId { get; }
             public TransportMode Mode { get; }
             public double Cost { get; }
+            public double BaseCost { get; }
         }
 
-        public RouteGraph(RegionManifest manifest, IReadOnlyDictionary<string, CitySnapshot> latest)
+        /// <param name="multiplier">Congestion multiplier of a link by id (1 = quiet); null = no congestion.</param>
+        public RouteGraph(RegionManifest manifest, IReadOnlyDictionary<string, CitySnapshot> latest, Func<string, double>? multiplier = null)
         {
             var costs = manifest.Parameters.ModeCosts.ToDictionary(c => c.Mode);
             foreach (var link in manifest.Links.OrderBy(l => l.LinkId, StringComparer.Ordinal))
             {
                 if (!LinkUsable(link, costs, latest)) continue;
                 var c = costs[link.Mode];
-                var cost = c.FixedCost + c.CostPerKm * link.DistanceKm;
+                var baseCost = c.FixedCost + c.CostPerKm * link.DistanceKm;
+                var cost = baseCost * (multiplier?.Invoke(link.LinkId) ?? 1);
                 if (!Num.IsFinite(cost))
                     throw new RegionStateException(new[] { $"links[{link.LinkId}]: freight cost overflows (distance {link.DistanceKm} km)" });
 
-                _edges.Add(new Edge(link.A.CityId, link.B.CityId, link.LinkId, link.Mode, cost));
+                _edges.Add(new Edge(link.A.CityId, link.B.CityId, link.LinkId, link.Mode, cost, baseCost));
                 if (link.Bidirectional)
-                    _edges.Add(new Edge(link.B.CityId, link.A.CityId, link.LinkId, link.Mode, cost));
+                    _edges.Add(new Edge(link.B.CityId, link.A.CityId, link.LinkId, link.Mode, cost, baseCost));
             }
         }
 
@@ -79,7 +86,7 @@ namespace Regions.Engine
         /// </summary>
         public Route? Cheapest(string from, string to, IReadOnlyCollection<TransportMode> modes)
         {
-            var best = new Dictionary<string, Label>(StringComparer.Ordinal) { [from] = new Label(0, new List<string>()) };
+            var best = new Dictionary<string, Label>(StringComparer.Ordinal) { [from] = new Label(0, 0, new List<string>()) };
             var done = new HashSet<string>(StringComparer.Ordinal);
 
             while (true)
@@ -95,7 +102,7 @@ namespace Regions.Engine
                 }
 
                 if (u == null || lu == null) return null;
-                if (string.Equals(u, to, StringComparison.Ordinal)) return new Route(lu.Cost, lu.Path);
+                if (string.Equals(u, to, StringComparison.Ordinal)) return new Route(lu.Cost, lu.BaseCost, lu.Path);
                 done.Add(u);
 
                 foreach (var e in _edges)
@@ -104,7 +111,7 @@ namespace Regions.Engine
                     var cost = lu.Cost + e.Cost;
                     if (!Num.IsFinite(cost))
                         throw new RegionStateException(new[] { $"path cost overflows at link {e.LinkId}" });
-                    var cand = new Label(cost, new List<string>(lu.Path) { e.LinkId });
+                    var cand = new Label(cost, lu.BaseCost + e.BaseCost, new List<string>(lu.Path) { e.LinkId });
                     if (!best.TryGetValue(e.To, out var cur) || Compare(cand, cur) < 0) best[e.To] = cand;
                 }
             }
@@ -112,8 +119,9 @@ namespace Regions.Engine
 
         private sealed class Label
         {
-            public Label(double cost, List<string> path) { Cost = cost; Path = path; }
+            public Label(double cost, double baseCost, List<string> path) { Cost = cost; BaseCost = baseCost; Path = path; }
             public double Cost { get; }
+            public double BaseCost { get; }
             public List<string> Path { get; }
         }
 

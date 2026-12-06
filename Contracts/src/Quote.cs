@@ -10,7 +10,7 @@ namespace Regions.Contracts
 
     /// <summary>
     /// What one good costs delivered to one city, with every offer considered and why. A modeled price, not a
-    /// shipment. For each eligible offer: ProducerPrice + ScarcityPremium + Freight + Tariff = LandedPrice.
+    /// shipment. For each eligible offer: ProducerPrice + ScarcityPremium + Freight + Congestion + Tariff = LandedPrice.
     /// </summary>
     public sealed class QuoteResult
     {
@@ -37,7 +37,10 @@ namespace Regions.Contracts
         /// <summary>Price parts; null when the offer is ineligible.</summary>
         public double? ProducerPrice { get; set; }
         public double? ScarcityPremium { get; set; }
+        /// <summary>Freight at normal cost.</summary>
         public double? Freight { get; set; }
+        /// <summary>The extra freight because the route is busy (0 when quiet or without congestion).</summary>
+        public double? Congestion { get; set; }
         public double? Tariff { get; set; }
         public double? LandedPrice { get; set; }
         /// <summary>The supplier's spare per game day (city offers only).</summary>

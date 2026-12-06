@@ -25,6 +25,8 @@ public sealed class PlaygroundCity
     public Dictionary<string, PlaygroundGood> Goods { get; set; } = new();
     /// <summary>Distance from this city's road gate to the world market; null = no world connection.</summary>
     public double? WorldGatewayKm { get; set; }
+    /// <summary>Imports per day through the world connection before it gets crowded; null = the road default.</summary>
+    public double? WorldCapacityPerDay { get; set; }
 }
 
 /// <summary>Per game day. null means unknown, never zero.</summary>
@@ -49,4 +51,6 @@ public sealed class PlaygroundLink
     /// <summary>Goods move from A to B only.</summary>
     public bool OneWay { get; set; }
     public bool Broken { get; set; }
+    /// <summary>Goods per day before it gets crowded; null = the mode's default.</summary>
+    public double? CapacityPerDay { get; set; }
 }

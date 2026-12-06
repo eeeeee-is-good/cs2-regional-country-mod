@@ -34,6 +34,8 @@ public sealed class GoodAnalysis
     /// <summary>What the city needs per day (use - output, both known); 0 otherwise.</summary>
     public double Demand { get; set; }
     public QuoteResult? Quote { get; set; }
+    /// <summary>Where it buys this good, when from more than one place: shares that add up to 1.</summary>
+    public IReadOnlyList<SourceShare> Sources { get; set; } = Array.Empty<SourceShare>();
     /// <summary>The city as a supplier: its spare, or why it cannot sell.</summary>
     public double? EffectiveOffer { get; set; }
     public ExcludedReason? SupplyExcluded { get; set; }
@@ -48,6 +50,9 @@ public sealed class Analysis
     public Dictionary<string, Dictionary<string, GoodAnalysis>> Cities { get; set; } = new();
     /// <summary>By good id: per supplier, when scarcity pricing is on.</summary>
     public Dictionary<string, List<PlaygroundMarket>> Markets { get; set; } = new();
+    /// <summary>How busy each link (by link id) and world connection (by city id) is, all goods together.</summary>
+    public Dictionary<string, LinkLoad> Links { get; set; } = new();
+    public Dictionary<string, GatewayLoad> WorldConnections { get; set; } = new();
     public string EngineVersion { get; set; } = LandedCostEngine.EngineVersion;
 }
 
@@ -60,11 +65,12 @@ public static class Playground
 {
     private const string WorldGate = "oc-world";
 
-    /// <summary>The model's defaults, with scarcity pricing switched on so supply and demand matter.</summary>
+    /// <summary>The model's defaults, with scarcity pricing and congestion switched on so supply, demand and busy roads matter.</summary>
     public static ModelParameters DefaultSettings()
     {
         var s = RegionDefaults.Parameters();
         s.Scarcity = new ScarcityRule { PremiumSlope = 0.25, MaxPremium = 1.0 };
+        s.Congestion = new CongestionRule();
         return s;
     }
 
@@ -94,10 +100,14 @@ public static class Playground
                 DistanceKm = l.DistanceKm,
                 Bidirectional = !l.OneWay,
                 Broken = l.Broken,
+                CapacityPerDay = l.CapacityPerDay,
             });
 
         foreach (var c in model.Cities.Where(c => c.WorldGatewayKm != null))
-            manifest.WorldGateways.Add(new WorldGateway { CityId = c.Id, EndpointKey = WorldGate, Mode = TransportMode.Road, DistanceKm = c.WorldGatewayKm!.Value });
+            manifest.WorldGateways.Add(new WorldGateway
+            {
+                CityId = c.Id, EndpointKey = WorldGate, Mode = TransportMode.Road, DistanceKm = c.WorldGatewayKm!.Value, CapacityPerDay = c.WorldCapacityPerDay,
+            });
 
         var snapshots = new List<CitySnapshot>();
         foreach (var c in model.Cities)
@@ -204,13 +214,20 @@ public static class Playground
         var engine = new LandedCostEngine();
         try
         {
+            var traffic = engine.Traffic(state);
+            foreach (var l in traffic.Links.Values) result.Links[l.LinkId] = l;
+            foreach (var g in traffic.Gateways.Values) result.WorldConnections[g.CityId] = g;
             foreach (var c in model.Cities)
             {
                 var snapshot = state.Snapshots.First(s => s.CityId == c.Id);
                 var goods = new Dictionary<string, GoodAnalysis>();
                 foreach (var good in model.Settings.Goods)
                 {
-                    var analysis = new GoodAnalysis { Quote = engine.Quote(state, new QuoteRequest { DestCityId = c.Id, ResourceId = good.Id }) };
+                    var analysis = new GoodAnalysis
+                    {
+                        Quote = engine.Quote(state, new QuoteRequest { DestCityId = c.Id, ResourceId = good.Id }),
+                        Sources = traffic.SourcesOf(c.Id, good.Id),
+                    };
                     var obs = snapshot.Resources.FirstOrDefault(r => r.ResourceId == good.Id);
                     if (obs != null)
                     {
@@ -241,6 +258,8 @@ public static class Playground
             result.Errors.AddRange(ex.Problems);
             result.Cities.Clear();
             result.Markets.Clear();
+            result.Links.Clear();
+            result.WorldConnections.Clear();
         }
         return result;
     }
@@ -250,8 +269,10 @@ public static class Playground
     {
         var m = scenario.Manifest;
         var settings = Clone(m.Parameters);
-        // Examples without a scarcity rule open with the sandbox default switched on, so supply and demand matter.
+        // Examples without scarcity or congestion open with the sandbox defaults switched on, so supply, demand and busy
+        // roads matter.
         settings.Scarcity ??= DefaultSettings().Scarcity;
+        settings.Congestion ??= DefaultSettings().Congestion;
         var model = new PlaygroundModel { Settings = settings };
         var latest = scenario.LatestSnapshots.ToDictionary(s => s.CityId);
         var n = m.Cities.Count;
@@ -266,6 +287,7 @@ public static class Playground
                 X = Math.Round(500 + 280 * Math.Cos(angle)),
                 Y = Math.Round(350 + 230 * Math.Sin(angle)),
                 WorldGatewayKm = m.WorldGateways.FirstOrDefault(g => g.CityId == c.CityId)?.DistanceKm,
+                WorldCapacityPerDay = m.WorldGateways.FirstOrDefault(g => g.CityId == c.CityId)?.CapacityPerDay,
             };
             if (latest.TryGetValue(c.CityId, out var snapshot))
                 foreach (var r in snapshot.Resources)
@@ -280,7 +302,7 @@ public static class Playground
             model.Links.Add(new PlaygroundLink
             {
                 Id = l.LinkId, A = l.A.CityId, B = l.B.CityId, Mode = l.Mode, DistanceKm = l.DistanceKm, AutoDistance = false,
-                OneWay = !l.Bidirectional, Broken = l.Broken,
+                OneWay = !l.Bidirectional, Broken = l.Broken, CapacityPerDay = l.CapacityPerDay,
             });
         return model;
     }
